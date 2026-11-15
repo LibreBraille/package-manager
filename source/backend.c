@@ -779,6 +779,10 @@ static int serialize(PmBackend *b,FILE *f) {
 }
 static int deserialize(PmBackend *b,FILE *f) {
     PmCatalog c={0};PmPlan plan={0};char *message=NULL,*log=NULL;uint64_t count,hash=0,catalog_hash=0;int error=0,reboot=0,percent=0,catalog_valid=0;size_t budget=LIMIT;
+    /* Catalog, review and log each have their own producer-side LIMIT. A
+     * review also appears in the log: sharing one budget rejects valid output.
+     * Bound decoded text to 3*LIMIT + 1024 bytes, plus string terminators. */
+    size_t plan_budget=LIMIT,log_budget=LIMIT,message_budget=1024;
     if(get(f,&count,sizeof(count))||count>MAX_PACKAGES||get(f,&c.revision,sizeof(c.revision))||get(f,&c.stale,sizeof(int)))goto bad;
     c.items=calloc((size_t)count,sizeof(*c.items));if(count&&!c.items)goto bad;c.count=(size_t)count;
     for(size_t i=0;i<c.count;i++) {
@@ -787,7 +791,7 @@ static int deserialize(PmBackend *b,FILE *f) {
         if(get(f,&p->available,sizeof(int))||get(f,&p->upgradable,sizeof(int))||get(f,&p->reboot,sizeof(int))||
            get(f,&p->bread,sizeof(int))||get(f,&p->bread_feed,sizeof(int))||get(f,&p->mismatch,sizeof(int)))goto bad;
     }
-    if(get(f,&plan.ready,sizeof(int))||get(f,&plan.reboot,sizeof(int))||get(f,&plan.action,sizeof(PmAction))||get(f,plan.package,sizeof(plan.package))||getstr(f,&plan.text,&budget)||getstr(f,&message,&budget)||getstr(f,&log,&budget)||get(f,&hash,sizeof(hash))||get(f,&error,sizeof(int))||get(f,&reboot,sizeof(int))||get(f,&percent,sizeof(int))||percent<0||percent>100)goto bad;
+    if(get(f,&plan.ready,sizeof(int))||get(f,&plan.reboot,sizeof(int))||get(f,&plan.action,sizeof(PmAction))||get(f,plan.package,sizeof(plan.package))||getstr(f,&plan.text,&plan_budget)||getstr(f,&message,&message_budget)||getstr(f,&log,&log_budget)||get(f,&hash,sizeof(hash))||get(f,&error,sizeof(int))||get(f,&reboot,sizeof(int))||get(f,&percent,sizeof(int))||percent<0||percent>100)goto bad;
     if(get(f,&catalog_hash,sizeof(catalog_hash))||get(f,&catalog_valid,sizeof(catalog_valid))||catalog_valid<0||catalog_valid>1)goto bad;
     catalog_free(&b->catalog);b->catalog=c;free(b->plan.text);b->plan=plan;
     free(b->message);b->message=message;free(b->log);b->log=log;b->fingerprint=hash;b->error=error;b->reboot|=reboot;b->percent=percent;
