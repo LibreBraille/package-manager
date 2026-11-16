@@ -93,7 +93,15 @@ if [ "$command" = install ]; then
     product= version=
     [ -r "$root/etc/sw-versions" ] || fail 'cannot read firmware version'
     read -r product version rest <"$root/etc/sw-versions" || :
-    model=$("$root/usr/sbin/readEeprom" -m 2>/dev/null) || fail 'cannot read hardware model'
+    # The unlock records the confirmed model in the installed system. Prefer it:
+    # recovery must never query the EEPROM, and a live system gets the same value.
+    # Without a valid record, ask the hardware as before.
+    model=
+    if [ -f "$root/etc/ssh-unlock-model" ] && [ ! -L "$root/etc/ssh-unlock-model" ]; then
+        read -r model <"$root/etc/ssh-unlock-model" || :
+    fi
+    case "$model" in _[A-Z0-9]*) case "$model" in *[!A-Z0-9_]*) model= ;; esac ;; *) model= ;; esac
+    [ -n "$model" ] || model=$("$root/usr/sbin/readEeprom" -m 2>/dev/null) || fail 'cannot read hardware model'
     case "$product/$version" in
         Braille_Reader/2.6.0_build5120)
             runtime=commercial-2.6; menu_version=0.60

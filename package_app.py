@@ -6,7 +6,7 @@ import io
 import tarfile
 
 BASE = Path(__file__).resolve().parent
-VERSION = '0.2-13'
+VERSION = '0.2-14'
 POLICY = b'''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
