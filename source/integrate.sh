@@ -262,8 +262,11 @@ else
         case "$number" in 5) relative=mnt/profile/appmenu.xml ;; 6) relative=mnt/profile/userprofile/appmenu.xml ;; esac
         if [ -f "$root/$relative" ]; then
             awk -v entry="$entry" '$0 != entry { print }' "$root/$relative" >"$stage/new.$number"
-            # A user menu synthesized at install is removed only if it has no later edits.
-            if [ "$number" = 6 ] && [ -f "$state/absent.6" ] && cmp -s "$stage/new.6" "$state/original.5"; then rm "$stage/new.6"; fi
+            # A user menu synthesized at install is removed only if it has no later edits:
+            # it still matches the root menu, as installed or as it is after this removal
+            # (another package may have added its own entry to both since).
+            if [ "$number" = 6 ] && [ -f "$state/absent.6" ] && { cmp -s "$stage/new.6" "$state/original.5" \
+                || { [ -f "$stage/new.5" ] && cmp -s "$stage/new.6" "$stage/new.5"; }; }; then rm "$stage/new.6"; fi
         fi
     done
     number=0
