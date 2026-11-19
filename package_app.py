@@ -6,17 +6,8 @@ import io
 import tarfile
 
 BASE = Path(__file__).resolve().parent
-VERSION = '0.2-14'
-POLICY = b'''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <policy user="root">
-    <allow own="com.humanware.app.package_manager"/>
-    <allow send_destination="com.humanware.app.package_manager"/>
-    <allow receive_sender="com.humanware.app.package_manager"/>
-  </policy>
-</busconfig>
-'''
+VERSION = '0.3-1'
+EXEC = '/opt/bin/bread-app-run /opt/lib/package-manager/package-manager --daemon'
 INIT = b'''#!/bin/sh
 # Entware boot hook. Offline package roots never execute this hook.
 set -eu
@@ -27,18 +18,61 @@ case "${1:-start}" in
     *) echo 'Usage: S80package-manager {start|stop|restart}' >&2; exit 2 ;;
 esac
 '''
-PREINST = b'''#!/bin/sh
+BREAD_MENU = '/opt/lib/bread-menuext/bread-menu'
+APPS = '/opt/etc/bread-menu/apps.d'
+
+
+def registry(activity, name, command, service):
+    """A bread-menu registration: bread-menu generates the launcher, policy and menu row."""
+    lines = [f'id={activity}', f'app_id=org.bread.menutest.{activity}', f'name={name}', f'exec={command}',
+             f'menu={name}', f'service={service}']
+    return ''.join(line + '\n' for line in lines).encode()
+
+
+def sync_menu(label, service, action):
+    """Run bread-menu for SERVICE; 3 means the read-only root defers it to boot."""
+    return f'''status=0
+/bin/sh {BREAD_MENU} sync --require {service} || status=$?
+case "$status" in
+    0) ;;
+    3) echo '{label}: the root filesystem is read-only; the menu entry is {action} at the next boot.' >&2 ;;
+    *) echo "{label}: menu registration failed (bread-menu exit $status)." >&2; exit 1 ;;
+esac
+'''.encode()
+
+
+def remove_registry(label, service, filename):
+    """Prerm step: withdraw the registration and sync; restore it on failure."""
+    return f'''conf={APPS}/{filename}
+if [ -e "$conf" ] || [ -L "$conf" ]; then mv -f "$conf" "$conf.removing"; fi
+status=0
+/bin/sh {BREAD_MENU} sync --require {service} || status=$?
+case "$status" in
+    0|3)
+        rm -f "$conf.removing"
+        [ "$status" = 0 ] || echo '{label}: the root filesystem is read-only; the menu entry is removed at the next boot.' >&2 ;;
+    *)
+        if [ -e "$conf.removing" ] || [ -L "$conf.removing" ]; then mv -f "$conf.removing" "$conf"; fi
+        echo "{label}: menu removal failed (bread-menu exit $status)." >&2
+        exit 1 ;;
+esac
+'''.encode()
+
+
+CONF = registry(1001, 'package manager', EXEC, 'package_manager')
+GUARD = b'''#!/bin/sh
 set -eu
 [ -z "${IPKG_INSTROOT:-${OPKG_INSTROOT:-}}" ] || exit 0
-if [ -x /opt/lib/package-manager/integrate.sh ]; then
-    /opt/lib/package-manager/integrate.sh remove
-fi
 '''
-POSTINST = b'''#!/bin/sh
-set -eu
-[ -z "${IPKG_INSTROOT:-${OPKG_INSTROOT:-}}" ] || exit 0
-/opt/lib/package-manager/integrate.sh install
-# Keep an existing feed base. The selector writes configuration, not network data.
+# opkg takes over an unowned file the package ships, so an upgrade replaces
+# the registration integrate.sh wrote; bread-menu adopts the files it generated.
+PREINST = GUARD
+POSTINST = GUARD + b'''# Old releases managed a stock launcher; take that out before registering.
+legacy=/opt/var/lib/package-manager/integration
+if [ -f "$legacy/installed" ] && [ ! -f "$legacy/activity" ]; then
+    /bin/sh /opt/lib/package-manager/legacy-integrate.sh remove
+fi
+''' + sync_menu('Package Manager', 'package_manager', 'added') + b'''# Keep an existing feed base. The selector writes configuration, not network data.
 if [ -x /opt/bin/bread-target ]; then
     if [ -e /opt/etc/opkg/bread.conf ]; then
         /opt/bin/bread-target update || echo 'Package Manager: Bread feeds unchanged.' >&2
@@ -48,12 +82,8 @@ if [ -x /opt/bin/bread-target ]; then
 fi
 /opt/etc/init.d/S80package-manager start
 '''
-PRERM = b'''#!/bin/sh
-set -eu
-[ -z "${IPKG_INSTROOT:-${OPKG_INSTROOT:-}}" ] || exit 0
-case "${1:-}" in upgrade) exit 0 ;; esac
-/opt/lib/package-manager/integrate.sh remove
-'''
+PRERM = GUARD + b'''case "${1:-}" in upgrade) exit 0 ;; esac
+''' + remove_registry('Package Manager', 'package_manager', 'package-manager.conf')
 
 
 def archive(files):
@@ -81,9 +111,8 @@ def build_ipk(binary, output):
     binary, output = Path(binary), Path(output)
     files = {
         'opt/lib/package-manager/package-manager': (binary.read_bytes(), 0o755),
-        'opt/lib/package-manager/integrate.sh': ((BASE / 'source/integrate.sh').read_bytes().replace(b'\r\n', b'\n'), 0o755),
         'opt/lib/package-manager/legacy-integrate.sh': ((BASE / 'source/legacy-integrate.sh').read_bytes().replace(b'\r\n', b'\n'), 0o755),
-        'opt/lib/package-manager/package-manager.conf': (POLICY, 0o644),
+        'opt/etc/bread-menu/apps.d/package-manager.conf': (CONF, 0o644),
         'opt/etc/init.d/S80package-manager': (INIT, 0o755),
     }
     control = f'''Package: package-manager
@@ -93,7 +122,7 @@ Section: admin
 Reboot-Required: yes
 Priority: optional
 Maintainer: Braille unlocker contributors
-Depends: bread-feeds, bread-app-runtime (>= 0.2-3), bread-menuext (>= 0.1-3)
+Depends: bread-feeds, bread-app-runtime (>= 0.2-3), bread-menuext (>= 0.2-1)
 Description: Native braille package browser for commercial Braille Reader 2.6 and NLS eReader 3.0.1/3.1.0.
 Installed-Size: {sum(len(data) for data, _ in files.values())}
 '''.encode()
