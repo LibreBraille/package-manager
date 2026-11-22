@@ -1,8 +1,24 @@
 #include "widget_ui.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
-enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_DIALOG_SCREEN = 801 };
+enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_DIALOG_SCREEN = 801,
+       PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803 };
+
+/* The overlay a page wants over the root list. PK_LIST means none (the page is the root list). */
+typedef enum { PK_LIST, PK_DOC, PK_ASK, PK_WAIT } PageKind;
+
+static PageKind page_kind(const PmUi *u) {
+    if (u->page == PM_UI_WAIT || (u->page == PM_UI_CHECK && u->check_running)) return PK_WAIT;
+    if (u->page == PM_UI_REMOVE_REPO || u->page == PM_UI_REBOOT_CONFIRM) return PK_ASK;
+    if (pm_ui_text_page(u)) return PK_DOC;
+    return PK_LIST;
+}
+
+static uint32_t overlay_screen(int kind) {
+    return kind == PK_DOC ? PM_DOC_SCREEN : kind == PK_ASK ? PM_ASK_SCREEN : PM_WAIT_SCREEN;
+}
 
 /* Hash of the model state that determines the root list's rows, so the list is rebuilt only when
  * its content actually changes (a rebuild re-announces the focused row). ui->row is excluded: the
@@ -14,6 +30,7 @@ static uint64_t list_identity(const PmUi *u) {
     MIX(u->page);
     MIX(u->repo_index);
     MIX(u->show_all);
+    MIX(u->check_running);
     MIX(u->data.catalog ? u->data.catalog->revision : 0);
     MIX(u->data.catalog ? u->data.catalog->stale : 0);
     MIX(u->data.repos ? u->data.repos->count : 0);
@@ -70,28 +87,74 @@ static void open_dialog(PmWidgetUi *w, size_t row, char *buffer) {
     }
 }
 
+/* A yes/no confirm (remove a repository, reboot) as the firmware's ask dialog: its last row is the
+ * confirm action, row 0 is cancel. */
+static int push_ask(PmWidgetUi *w) {
+    PmUi *u = w->ui;
+    size_t n = pm_ui_rows(u);
+    int computer;
+    char confirm[128];
+    const char *last = pm_ui_render_row(u, n ? n - 1 : 0, &computer);
+    snprintf(confirm, sizeof confirm, "%s", last ? last : "");     /* copy: it may alias scratch */
+    char question[256];
+    if (u->page == PM_UI_REMOVE_REPO) {
+        const char *name = (u->data.repos && u->repo_index < u->data.repos->count)
+                           ? u->data.repos->items[u->repo_index].name : "this repository";
+        snprintf(question, sizeof question, "remove %s?", name);
+    } else {
+        snprintf(question, sizeof question, "reboot the device now?");
+    }
+    return bread_app_ask(w->app, PM_ASK_SCREEN, question, confirm, BREAD_TEXT_CANCEL, 0) == 0;
+}
+
+/* The wait screen's message: the page's first row (the progress/stage label). */
+static void wait_message(PmWidgetUi *w, char *out, size_t size) {
+    int computer;
+    const char *text = pm_ui_render_row(w->ui, 0, &computer);
+    snprintf(out, size, "%s", text ? text : "");
+}
+
 void pm_widget_render(PmWidgetUi *w) {
     PmUi *u = w->ui;
-    if (w->dialog_open)                     /* modal: do not disturb the list beneath it */
+    if (w->dialog_open)                      /* value dialog is modal: leave everything beneath it */
         return;
-    if (pm_ui_text_page(u)) {               /* a reading page -> a pushed document */
-        if (w->doc_page != u->page) {
-            if (w->doc_page != PMW_NO_PAGE) bread_app_pop(w->app, PM_DOC_SCREEN);
-            w->doc_page = bread_app_document(w->app, PM_DOC_SCREEN, pm_ui_reading_body(u)) == 0
-                          ? u->page : PMW_NO_PAGE;
+    int kind = page_kind(u);
+
+    /* Drop an overlay that no longer matches the page. */
+    if (w->overlay != PK_LIST && (kind != w->overlay || w->overlay_page != u->page)) {
+        bread_app_pop(w->app, overlay_screen(w->overlay));
+        w->overlay = PK_LIST;
+    }
+
+    if (kind == PK_LIST) {
+        uint64_t id = list_identity(u);
+        if (w->list_page == u->page && w->list_id == id)
+            return;                          /* rows unchanged: leave the firmware's cursor alone */
+        build_list(w);
+        w->list_page = u->page;
+        w->list_id = id;
+        return;
+    }
+
+    if (w->overlay != kind || w->overlay_page != u->page) {   /* bring the overlay up for this page */
+        int ok = 0;
+        if (kind == PK_DOC) {
+            ok = bread_app_document(w->app, PM_DOC_SCREEN, pm_ui_reading_body(u)) == 0;
+        } else if (kind == PK_ASK) {
+            ok = push_ask(w);
+        } else {    /* PK_WAIT */
+            wait_message(w, w->wait_msg, sizeof w->wait_msg);
+            ok = bread_app_wait(w->app, PM_WAIT_SCREEN, w->wait_msg, 0) == 0;
         }
-        return;
+        if (ok) { w->overlay = kind; w->overlay_page = u->page; }
+    } else if (kind == PK_WAIT) {            /* already up: refresh its message if the stage moved */
+        char now[128];
+        wait_message(w, now, sizeof now);
+        if (strcmp(now, w->wait_msg)) {
+            bread_app_set_wait(w->app, PM_WAIT_SCREEN, now);
+            snprintf(w->wait_msg, sizeof w->wait_msg, "%s", now);
+        }
     }
-    if (w->doc_page != PMW_NO_PAGE) {        /* left a reading page other than by closing it */
-        bread_app_pop(w->app, PM_DOC_SCREEN);
-        w->doc_page = PMW_NO_PAGE;
-    }
-    uint64_t id = list_identity(u);
-    if (w->list_page == u->page && w->list_id == id)
-        return;                             /* rows unchanged: leave the firmware's cursor alone */
-    build_list(w);
-    w->list_page = u->page;
-    w->list_id = id;
 }
 
 PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
@@ -100,7 +163,7 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
 
     if (w->dialog_open && e->screen == PM_DIALOG_SCREEN) {
         if (e->kind == BREAD_EVENT_ANSWERED) {
-            if (e->value == 1) {            /* confirmed: copy the typed text into the field buffer */
+            if (e->value == 1) {             /* confirmed: copy the typed text into the field buffer */
                 size_t cap;
                 char *buffer = pm_ui_field_at(u, w->dialog_row, &cap);
                 char text[2048];
@@ -110,23 +173,36 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
                     buffer[limit] = 0;
                 }
             }
-            w->dialog_open = 0;             /* the firmware pops an answered value dialog */
-            w->list_id = 0;                 /* force a rebuild so the field's new value shows */
+            w->dialog_open = 0;              /* the firmware pops an answered value dialog */
+            w->list_id = 0;                  /* force a rebuild so the field's new value shows */
         }
         return none;
     }
 
-    if (e->kind == BREAD_EVENT_CLOSED && e->screen == PM_DOC_SCREEN) {
-        w->doc_page = PMW_NO_PAGE;
+    /* Ask dialog: its answer is the confirm (last) row or cancel. */
+    if (w->overlay == PK_ASK && e->screen == PM_ASK_SCREEN && e->kind == BREAD_EVENT_ANSWERED) {
+        w->overlay = PK_LIST;                /* the firmware pops an answered dialog */
+        if (e->value == 1) {
+            size_t n = pm_ui_rows(u);
+            return (PmWidgetAction){ PMW_ACTIVATE, n ? n - 1 : 0 };
+        }
+        return (PmWidgetAction){ PMW_BACK, 0 };
+    }
+
+    /* A document or wait screen closed with Exit. */
+    if (e->kind == BREAD_EVENT_CLOSED &&
+        ((w->overlay == PK_DOC && e->screen == PM_DOC_SCREEN) ||
+         (w->overlay == PK_WAIT && e->screen == PM_WAIT_SCREEN))) {
+        w->overlay = PK_LIST;
         return (PmWidgetAction){ PMW_BACK, 0 };
     }
 
     if (e->screen == PM_ROOT) {
         if (e->kind == BREAD_EVENT_ACTIVATED) {
-            size_t row = e->row;            /* id == row index */
+            size_t row = e->row;             /* id == row index */
             size_t cap;
             char *buffer = pm_ui_field_at(u, row, &cap);
-            if (buffer) {                   /* a text field: edit it in a value dialog */
+            if (buffer) {                    /* a text field: edit it in a value dialog */
                 open_dialog(w, row, buffer);
                 return none;
             }
@@ -143,9 +219,8 @@ int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui) {
     w->app = app;
     w->ui = ui;
     w->list_page = PMW_NO_PAGE;
-    w->doc_page = PMW_NO_PAGE;
-    build_list(w);
-    w->list_page = ui->page;
-    w->list_id = list_identity(ui);
+    w->overlay = PK_LIST;
+    w->overlay_page = PMW_NO_PAGE;
+    pm_widget_render(w);
     return 0;
 }
