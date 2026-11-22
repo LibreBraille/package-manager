@@ -86,10 +86,13 @@ void pm_install_done(PmInstall *v, int success) {
     if (!v->open)
         return;
     v->done = 1;
-    unsigned percent = success ? 100u : (unsigned)(v->last_percent < 0 ? 0 : v->last_percent);
-    bread_app_update_progress(v->app, v->screen, PM_PROGRESS_ID, percent, 100,
-                              success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED);
-    v->last_percent = (int)percent;
+    /* Replace the animated progress row (index 0) with a static result row. The firmware's
+     * LoadingPrompt keeps its dots moving and never shows 100% ("none done = 1%" convention), so
+     * left in place it reads "99% installing..." even when finished; removing it stops the animation.
+     * The log rows that follow shift down then back up, so they keep their positions and the cursor. */
+    if (bread_app_remove_row(v->app, v->screen, 0) >= 0)
+        bread_app_insert_row(v->app, v->screen, 0, PM_PROGRESS_ID,
+                             success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED);
 }
 
 void pm_install_close(PmInstall *v) {

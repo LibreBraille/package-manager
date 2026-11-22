@@ -10,18 +10,16 @@ typedef enum { PM_UI_MENU, PM_UI_BROWSE, PM_UI_INSTALLED, PM_UI_SEARCH, PM_UI_RE
 typedef struct {
     PmUiData data;
     PmUiPage page, parent, return_page, help_parent, status_parent;
-    size_t row, parent_row, return_row, help_row, list_rows[4], repo_index, pan, extent, width;
+    size_t row, parent_row, return_row, help_row, list_rows[4], repo_index;
     size_t text_length;
     unsigned long requested_revision;
     unsigned long long reviewed_fingerprint;
     PmAction requested_action;
     const PmPlan *previous_plan;
-    int awaiting_plan, plan_wait_busy, submitted, editing, search_submitted;
+    int awaiting_plan, plan_wait_busy, submitted, search_submitted;
     int check_running, check_result;
     /* Advanced: list every Entware package, not only Bread packages for this unit. */
     int show_all;
-    unsigned int prefix[PM_UI_PACKAGE_NAME_CAPACITY], prefix_length;
-    unsigned long long prefix_time_ms;
     unsigned int menu_action;
     size_t menu_row;
     int menu_focus_valid;

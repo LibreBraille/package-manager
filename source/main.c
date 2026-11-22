@@ -151,9 +151,12 @@ static void poll_work(void) {
         }
     }
     int progress=pm_backend_progress(backend);
-    int changed=pm_backend_poll(backend);
+    /* Sync the live log BEFORE poll: on completion poll replaces the streamed log with the worker's
+     * authoritative snapshot (same lines, different bytes), which would misalign install_view's offset
+     * and re-emit the last line's tail. The streamed log already holds every line by now. */
     if(pm_install_is_open(&install))
         pm_install_sync(&install,pm_backend_percent(backend),pm_backend_message(backend),pm_backend_log(backend));
+    int changed=pm_backend_poll(backend);
     if(changed) {
         if(pm_install_is_open(&install) && backend_action==PM_APPLY)
             pm_install_done(&install,!pm_backend_error(backend));
