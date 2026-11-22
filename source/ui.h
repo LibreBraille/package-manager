@@ -3,7 +3,8 @@
 #include "pm.h"
 #define PM_UI_PACKAGE_NAME_CAPACITY 128
 
-typedef enum { PM_UI_PREVIOUS, PM_UI_NEXT, PM_UI_LEFT, PM_UI_RIGHT, PM_UI_ENTER, PM_UI_BACK, PM_UI_HOME } PmUiKey;
+/* Moving, panning and first-letter jumps are the firmware's own; the model only applies these. */
+typedef enum { PM_UI_ENTER, PM_UI_BACK, PM_UI_HOME } PmUiKey;
 typedef enum { PM_UI_NONE, PM_UI_INTENT_HOME, PM_UI_REFRESH, PM_UI_PLAN_INSTALL, PM_UI_PLAN_REMOVE, PM_UI_PLAN_UPDATE, PM_UI_PLAN_ALL, PM_UI_APPLY, PM_UI_REPO_ADD, PM_UI_REPO_TOGGLE, PM_UI_REPO_REMOVE, PM_UI_REPO_REFRESH, PM_UI_REPO_ADDRESS, PM_UI_REBOOT } PmUiIntent;
 typedef struct { const PmCatalog *catalog; const PmRepos *repos; const PmPlan *plan; int busy, reboot_pending; const char *message, *log; } PmUiData;
 typedef enum { PM_UI_MENU, PM_UI_BROWSE, PM_UI_INSTALLED, PM_UI_SEARCH, PM_UI_RESULTS, PM_UI_UPDATES, PM_UI_PACKAGE, PM_UI_REPOS, PM_UI_REPO, PM_UI_ADD_REPO, PM_UI_EDIT_ADDRESS, PM_UI_REMOVE_REPO, PM_UI_WAIT, PM_UI_CONFIRM, PM_UI_REVIEW, PM_UI_STATUS, PM_UI_LOG, PM_UI_REBOOT_MENU, PM_UI_REBOOT_CONFIRM, PM_UI_HELP, PM_UI_DESCRIPTION, PM_UI_CHECK, PM_UI_ADVANCED } PmUiPage;
@@ -36,7 +37,7 @@ typedef struct {
     char package_name[PM_UI_PACKAGE_NAME_CAPACITY], query[256], submitted_query[256], name[128], address[2048], error[160];
     char scratch[4096];
 } PmUi;
-void pm_ui_init(PmUi *ui, size_t width, const PmUiData *data);
+void pm_ui_init(PmUi *ui, const PmUiData *data);
 void pm_ui_sync(PmUi *ui, const PmUiData *data);
 /* The runtime calls this after refreshing and syncing the new catalog. */
 void pm_ui_check_complete(PmUi *ui, int success);
@@ -45,7 +46,6 @@ void pm_ui_show_help(PmUi *ui);
  * safe parent menus, never a stale destructive confirmation. */
 void pm_ui_show_status(PmUi *ui);
 PmUiIntent pm_ui_key(PmUi *ui, PmUiKey key);
-void pm_ui_edge(PmUi *ui, int last);
 size_t pm_ui_rows(const PmUi *ui);
 /* Widget driver (see widget_ui.c): the full display text of ANY row with the surface
  * substitutions but no pan or edit-field override; whether the current page is a scrolling

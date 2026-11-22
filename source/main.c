@@ -249,7 +249,7 @@ int main(int argc,char **argv) {
     backend=pm_backend_open(root,NULL);
     if(!backend){close_native();if(instance>=0)close(instance);return 4;}
     load_repos();PmUiData initial={pm_backend_catalog(backend),&repos,pm_backend_plan(backend),0,pm_reboot_pending(root),"",""};
-    pm_ui_init(&ui,(size_t)width,&initial);backend_start(PM_LOAD,NULL);
+    pm_ui_init(&ui,&initial);backend_start(PM_LOAD,NULL);
     {
         if(pm_widget_open(&widgets,app,&ui)<0)fprintf(stderr,"Package Manager: %s\n",bread_app_error());
         observe_focus();

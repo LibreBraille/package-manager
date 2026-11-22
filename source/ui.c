@@ -229,8 +229,8 @@ static Row row_at(const PmUi *u,size_t row) {
     case PM_UI_REBOOT_MENU: ROW("later",0,A_CANCEL,0); ROW("reboot now",0,A_REBOOT_CONFIRM,0); break;
     case PM_UI_REBOOT_CONFIRM: ROW("cancel",0,A_CANCEL,0); ROW("reboot now",0,A_REBOOT_NOW,0); break;
     case PM_UI_HELP:
-        ROW("navigation",0,A_NONE,0); ROW("up and down select a row or read more text in long descriptions, plans and details. enter or routing opens a row. the center selects on ereader and opens home on other models. left and right pan. space+e returns, or exits at the main menu. space+h opens home; ereader also uses space+m.",0,A_NONE,0);
-        ROW("searching",0,A_NONE,0); ROW("on search text, press enter, type a query and press enter again to keep it, then choose search. names and descriptions are matched without case sensitivity. in package lists, type a name prefix to jump. pause briefly to start a new prefix.",0,A_NONE,0);
+        ROW("navigation",0,A_NONE,0); ROW("lists use the device's usual keys: move between rows, type a letter to jump to a row starting with it, and press enter to open a row. space+e goes back one level, or leaves at the main menu. long descriptions, full plans and logs open as documents; space+e closes them.",0,A_NONE,0);
+        ROW("searching",0,A_NONE,0); ROW("on search text, press enter, type a query and press enter again to keep it, then choose search. names and descriptions are matched without case sensitivity.",0,A_NONE,0);
         ROW("package changes",0,A_NONE,0); ROW("review the complete plan before install now, remove now or update now. cancel is selected first. a running change continues after back or home. reboot requirements may be unspecified.",0,A_NONE,0);
         ROW("repositories",0,A_NONE,0); ROW("add an opkg repository name and address. removing a repository leaves installed packages installed. managed bread addresses use the target selector.",0,A_NONE,0);
         ROW("advanced",0,A_NONE,0); ROW("lists show openbread packages for this unit. advanced, at the bottom of the main menu, has other packages. enable it to list individual packages from other repositories. check for updates opens results with install updates when updates are available, including dependencies. not for this unit marks an installed openbread package that no longer matches after a firmware change.",0,A_NONE,0); break;
@@ -268,8 +268,8 @@ size_t pm_ui_rows(const PmUi *u) {
 }
 static void remember_focus(PmUi *u);
 static void page(PmUi *u,PmUiPage p,size_t row) { u->page=p; u->row=row; if(text_page(p))u->text_length=strlen(view_text(u));details_sync(u);size_t n=pm_ui_rows(u); if(u->row>=n)u->row=n?n-1:0;if(p==PM_UI_MENU)remember_focus(u); }
-void pm_ui_init(PmUi *u,size_t width,const PmUiData *data) {
-    (void)width; memset(u,0,sizeof *u); if(data)u->data=*data; page(u,PM_UI_MENU,0);
+void pm_ui_init(PmUi *u,const PmUiData *data) {
+    memset(u,0,sizeof *u); if(data)u->data=*data; page(u,PM_UI_MENU,0);
 }
 void pm_ui_check_complete(PmUi *u,int success) {
     if(!u->check_running)return;
@@ -330,7 +330,7 @@ void pm_ui_show_status(PmUi *u) {
     page(u,PM_UI_STATUS,0);
 }
 void pm_ui_show_help(PmUi *u){u->help_parent=u->page;u->help_row=u->row;page(u,PM_UI_HELP,0);}
-void pm_ui_edge(PmUi *u,int last) {
+static void pm_ui_edge(PmUi *u,int last) {
     size_t count=pm_ui_rows(u);u->row=last&&count?count-1:0;
     remember_focus(u);
 }
