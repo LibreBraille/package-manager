@@ -6,7 +6,7 @@ import io
 import tarfile
 
 BASE = Path(__file__).resolve().parent
-VERSION = '0.2-14'
+VERSION = '0.2-15'
 POLICY = b'''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
@@ -93,7 +93,7 @@ Section: admin
 Reboot-Required: yes
 Priority: optional
 Maintainer: Braille unlocker contributors
-Depends: bread-feeds, bread-app-runtime (>= 0.2-3), bread-menuext (>= 0.1-3)
+Depends: bread-feeds, bread-app-runtime (>= 0.3-1), bread-menuext (>= 0.1-3)
 Description: Native braille package browser for commercial Braille Reader 2.6 and NLS eReader 3.0.1/3.1.0.
 Installed-Size: {sum(len(data) for data, _ in files.values())}
 '''.encode()
