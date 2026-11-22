@@ -47,7 +47,8 @@ static void drop_oldest(PmInstall *v) {
 }
 
 void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log) {
-    if (!v->open)
+    if (!v->open || v->done)   /* once finished, pm_install_done set the final state; do not let a
+                                * late backend poll overwrite "completed" back to its last stage */
         return;
     if (log) {
         size_t length = strlen(log);
@@ -55,7 +56,13 @@ void pm_install_sync(PmInstall *v, int percent, const char *message, const char 
             v->shown = length;
         char line[256];
         while (pm_install_next_line(log, &v->shown, line, sizeof line)) {
-            if (bread_app_insert_row(v->app, v->screen, 1 + v->rows, v->next_id++, line) < 0)
+            /* opkg output is terminal text: a carriage return overwrites the line, so show only
+             * what follows the last one (and never an empty row from a bare progress update). */
+            char *text = strrchr(line, '\r');
+            text = text ? text + 1 : line;
+            if (!*text)
+                continue;
+            if (bread_app_insert_row(v->app, v->screen, 1 + v->rows, v->next_id++, text) < 0)
                 break;
             v->rows++;
         }

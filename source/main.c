@@ -178,21 +178,23 @@ static void poll_work(void) {
     if(check_queued && !busy()) {check_queued=0;check_operation=1;backend_start(PM_REFRESH,NULL);}
     else if(progress && !changed)sync_ui();
 }
-static void focus_changed(int active) {
-        if(pm_install_is_open(&install))return;   /* the install widget screen owns focus; leave the surface UI frozen */
-    /* Only an actual focus epoch invalidates a reviewed confirmation. Native
-     * widget depth and per-key generations are SDK routing state. */
-    if(ui.page==PM_UI_CONFIRM || ui.page==PM_UI_REVIEW || ui.page==PM_UI_WAIT || ui.page==PM_UI_REBOOT_CONFIRM) {
+static void focus_changed(int focused, int root_current) {
+    if(pm_install_is_open(&install))return;   /* the install widget screen owns focus */
+    /* Cancel a pending plan only when the app actually loses focus to ANOTHER app (!focused), not on
+     * an internal focus change -- rendering a page (e.g. the plan's CONFIRM) also bumps the focus
+     * epoch, and a child screen being current (root_current false) is not a loss of app focus.
+     * User navigation away from the plan is already cancelled in key(). */
+    if(!focused && (ui.page==PM_UI_CONFIRM || ui.page==PM_UI_REVIEW || ui.page==PM_UI_WAIT || ui.page==PM_UI_REBOOT_CONFIRM)) {
         pm_backend_cancel_plan(backend);key(PM_UI_BACK);
     }
-    if(active && (busy()||result_pending) && ui.page!=PM_UI_CHECK){pm_ui_show_status(&ui);sync_ui();}
+    if(focused && root_current && (busy()||result_pending) && ui.page!=PM_UI_CHECK){pm_ui_show_status(&ui);sync_ui();}
 }
 static void observe_focus(void) {
     BrtState state;
     if(!app||bread_app_state(app,&state))return;
     if(!has_focus_epoch){focus_epoch=state.focus_epoch;has_focus_epoch=1;return;}
     if(focus_epoch!=state.focus_epoch) {
-        focus_epoch=state.focus_epoch;focus_changed(state.focused&&state.root_current);
+        focus_epoch=state.focus_epoch;focus_changed(state.focused,state.root_current);
     }
 }
 static void close_native(void) {
