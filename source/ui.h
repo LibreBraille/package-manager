@@ -48,8 +48,6 @@ void pm_ui_show_help(PmUi *ui);
 void pm_ui_show_status(PmUi *ui);
 PmUiIntent pm_ui_key(PmUi *ui, PmUiKey key);
 void pm_ui_edge(PmUi *ui, int last);
-/* Complete UTF-8 row; native adapter translates and pans cells. */
-const char *pm_ui_line(PmUi *ui, int *computer, int *routable);
 size_t pm_ui_rows(const PmUi *ui);
 /* Widget driver (see widget_ui.c): the full display text of ANY row with the surface
  * substitutions but no pan or edit-field override; whether the current page is a scrolling
@@ -58,11 +56,5 @@ const char *pm_ui_render_row(PmUi *ui, size_t row, int *computer);
 int pm_ui_text_page(const PmUi *ui);
 const char *pm_ui_reading_body(const PmUi *ui);
 char *pm_ui_field_at(PmUi *ui, size_t row, size_t *capacity);
-int pm_ui_character(PmUi *ui, unsigned int codepoint);
-/* Monotonic milliseconds come from the runtime; no target clock ABI is used here.
- * Package-name prefixes are bounded and reset after one second or navigation. */
-int pm_ui_character_at(PmUi *ui, unsigned int codepoint, unsigned long long now_ms);
-void pm_ui_backspace(PmUi *ui);
-void pm_ui_set_extent(PmUi *ui, size_t translated_cells);
 const char *pm_ui_package(const PmUi *ui);
 #endif

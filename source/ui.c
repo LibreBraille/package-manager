@@ -54,11 +54,6 @@ static int segmented(const PmUi *u) { return u->page==PM_UI_DESCRIPTION||u->text
 static int long_description(const char *s) {
     s=safe(s);for(size_t i=0;i<=32768;i++)if(!s[i])return 0;return 1;
 }
-static size_t text_boundary(const char *text,size_t index,size_t length) {
-    if(index>=length)return length;
-    for(unsigned i=0;i<3&&index&&((unsigned char)text[index]&0xc0)==0x80;i++)index--;
-    return index;
-}
 typedef struct {size_t start,end;} DetailSpan;
 static int detail_separator(unsigned char c,int split) {return c=='\n'||c=='\r'||(split&&c==';');}
 static int detail_span(const char *text,size_t offset,int split,DetailSpan *span) {
@@ -476,53 +471,10 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
     }
     return PM_UI_NONE;
 }
-static char *field(PmUi *u,size_t *capacity) {
-    Row r=row_at(u,u->row);
-    if(r.action==A_QUERY){*capacity=sizeof u->query;return u->query;}
-    if(r.action==A_NAME){*capacity=sizeof u->name;return u->name;}
-    if(r.action==A_ADDRESS){*capacity=sizeof u->address;return u->address;}
-    return NULL;
-}
-static int select_prefix(PmUi *u,unsigned int cp,unsigned long long now_ms) {
-    if(!u->prefix_length||now_ms<u->prefix_time_ms||now_ms-u->prefix_time_ms>1000)
-        u->prefix_length=0;
-    u->prefix_time_ms=now_ms;
-    if(u->prefix_length>=sizeof u->prefix/sizeof u->prefix[0])return 0;
-    u->prefix[u->prefix_length++]=fold(cp);
-    const PmCatalog *catalog=u->data.catalog;
-    size_t row=(catalog&&catalog->stale?1:0)+(u->page==PM_UI_UPDATES?1+(upgrade_count(u)?1:0):0);
-    if(catalog)for(size_t i=0;i<catalog->count;i++)if(matches(u,&catalog->items[i])) {
-        const unsigned char *name=(const unsigned char *)safe(catalog->items[i].name);
-        unsigned int matched=0;
-        while(matched<u->prefix_length&&*name&&fold(decode(&name))==u->prefix[matched])matched++;
-        if(matched==u->prefix_length){u->row=row;u->pan=0;u->extent=0;remember_focus(u);return 1;}
-        row++;
-    }
-    return 0;
-}
-int pm_ui_character_at(PmUi *u,unsigned int cp,unsigned long long now_ms) {
-    size_t cap=0;char *s;unsigned char bytes[4];size_t n;
-    if(cp<32||cp==127||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return 0;
-    if(!u->editing&&(u->page==PM_UI_BROWSE||u->page==PM_UI_INSTALLED||u->page==PM_UI_RESULTS||u->page==PM_UI_UPDATES))
-        return select_prefix(u,cp,now_ms);
-    if(!u->editing||u->data.busy)return 0;
-    s=field(u,&cap);if(!s)return 0;
-    if(cp<0x80){bytes[0]=(unsigned char)cp;n=1;}
-    else if(cp<0x800){bytes[0]=(unsigned char)(0xc0|(cp>>6));bytes[1]=(unsigned char)(0x80|(cp&63));n=2;}
-    else if(cp<0x10000){bytes[0]=(unsigned char)(0xe0|(cp>>12));bytes[1]=(unsigned char)(0x80|((cp>>6)&63));bytes[2]=(unsigned char)(0x80|(cp&63));n=3;}
-    else {bytes[0]=(unsigned char)(0xf0|(cp>>18));bytes[1]=(unsigned char)(0x80|((cp>>12)&63));bytes[2]=(unsigned char)(0x80|((cp>>6)&63));bytes[3]=(unsigned char)(0x80|(cp&63));n=4;}
-    size_t used=strlen(s);if(used+n>=cap){snprintf(u->error,sizeof u->error,"text too long");return 0;}memcpy(s+used,bytes,n);s[used+n]=0;u->pan=0;u->extent=0;return 1;
-}
-int pm_ui_character(PmUi *u,unsigned int cp) {return pm_ui_character_at(u,cp,u->prefix_time_ms);}
-void pm_ui_backspace(PmUi *u) {
-    size_t cap=0;char *s;if(!u->editing||u->data.busy)return;s=field(u,&cap);if(!s)return;
-    size_t n=strlen(s);if(!n)return;do{n--;}while(n&&((unsigned char)s[n]&0xc0)==0x80);s[n]=0;u->pan=0;u->extent=0;
-}
 /* The full display text of ANY row (no panning, no edit-field override), with the per-row
  * substitutions the surface renderer applies: a detail body line, the updates-count header, and
- * the confirm transaction verb. The widget driver builds a page's rows from this; pm_ui_line adds
- * the current-row-only concerns (segment slicing, the editing field value) on top for the console
- * renderer. Returns a pointer that may alias u->scratch, so a caller copies before the next call. */
+ * the confirm transaction verb. The widget driver builds a page's rows from this.
+ * Returns a pointer that may alias u->scratch, so a caller copies before the next call. */
 const char *pm_ui_render_row(PmUi *u,size_t row,int *computer) {
     Row r=row_at(u,row);const char *text=r.text;
     if(r.action==A_DETAIL)text=detail_line(u,r.index);
@@ -548,24 +500,13 @@ const char *pm_ui_reading_body(const PmUi *u){return view_text(u);}
 /* If ROW is a text-entry field, its backing buffer and capacity (so the driver can open a value
  * dialog pre-filled with it and copy the answer back, bounded); else NULL. */
 char *pm_ui_field_at(PmUi *u,size_t row,size_t *capacity) {
+    /* Only the text-entry pages hold inline fields. On REPO the "address" row is A_ADDRESS too, but
+     * there it navigates to EDIT_ADDRESS (seeding from the current URL), so it is not a field. */
+    if(u->page!=PM_UI_SEARCH&&u->page!=PM_UI_ADD_REPO&&u->page!=PM_UI_EDIT_ADDRESS)return NULL;
     Action a=row_at(u,row).action;
     if(a==A_QUERY){*capacity=sizeof u->query;return u->query;}
     if(a==A_NAME){*capacity=sizeof u->name;return u->name;}
     if(a==A_ADDRESS){*capacity=sizeof u->address;return u->address;}
     return NULL;
 }
-const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
-    int comp=0;const char *text=pm_ui_render_row(u,u->row,&comp);
-    if(text_page(u->page)&&segmented(u)) {
-        size_t start=text_boundary(text,u->row*TEXT_SEGMENT,u->text_length);
-        size_t end=text_boundary(text,(u->row+1)*TEXT_SEGMENT,u->text_length);
-        size_t length=end-start;memcpy(u->scratch,text+start,length);u->scratch[length]=0;text=u->scratch;
-    }
-    if(u->editing){size_t cap;const char *s=field(u,&cap);text=s&&*s?s:"enter text";comp=1;}
-    if(computer)*computer=comp;
-    /* Occupied informational rows still accept routing, with no side effect. */
-    if(routable)*routable=*text!=0;
-    return text;
-}
-void pm_ui_set_extent(PmUi *u,size_t cells) {u->extent=cells; if(!cells||cells<=u->width)u->pan=0;else if(u->pan>=cells)u->pan=((cells-1)/u->width)*u->width;}
 const char *pm_ui_package(const PmUi *u){return u->package_name;}

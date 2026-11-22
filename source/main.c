@@ -4,7 +4,6 @@
 #include "repos.h"
 #include "reboot.h"
 #include "app.h"
-#include "text.h"
 #include "runtime.h"
 #include "install_view.h"
 #include "widget_ui.h"
@@ -29,11 +28,10 @@ static PmInstall install;
 static PmWidgetUi widgets;
 static BreadApp *app;
 static const char *root="";
-static int console_mode,dirty=1,reboot_latched;
+static int reboot_latched;
 static int check_queued,check_operation,last_backend_started,result_pending;
 static int initial_load_pending=1;
 static PmAction backend_action=PM_LOAD;
-static size_t occupied;
 static char notice[512],repo_details[4096];
 static volatile sig_atomic_t stopping;
 static uint64_t focus_epoch;
@@ -45,11 +43,10 @@ typedef struct {int result;char message[512];} RepoResult;
 static void stop(int signal_number){(void)signal_number;stopping=1;}
 static int busy(void){return repo_pid>0 || reboot_pid>0 || pm_backend_busy(backend);}
 static void sync_ui(void) {
-    occupied=0;
     PmUiData data={pm_backend_catalog(backend),&repos,pm_backend_plan(backend),busy(),
         reboot_latched||pm_reboot_pending(root),notice[0]?notice:pm_backend_message(backend),
         repo_details[0]?repo_details:pm_backend_log(backend)};
-    pm_ui_sync(&ui,&data);dirty=1;
+    pm_ui_sync(&ui,&data);
 }
 static void load_repos(void) {
     PmRepos next={0};char error[256];
@@ -57,7 +54,7 @@ static void load_repos(void) {
     else snprintf(notice,sizeof notice,"feeds: %s",error);
 }
 static void completed_check(int success) {
-    check_operation=0;if(!check_queued)pm_ui_check_complete(&ui,success);dirty=1;
+    check_operation=0;if(!check_queued)pm_ui_check_complete(&ui,success);
 }
 static void backend_start(PmAction action,const char *package) {
     if(busy()){snprintf(notice,sizeof notice,"working");sync_ui();return;}
@@ -72,7 +69,7 @@ static void backend_start(PmAction action,const char *package) {
         if(action==PM_REFRESH && check_operation){check_operation=0;pm_ui_check_complete(&ui,0);}
     } else {
         last_backend_started=1;backend_action=action;result_pending=0;
-        if(action==PM_APPLY && !console_mode && !pm_install_is_open(&install) &&
+        if(action==PM_APPLY && !pm_install_is_open(&install) &&
            pm_install_open(&install,app,PM_INSTALL_SCREEN,"installing")<0)
             snprintf(notice,sizeof notice,"view unavailable: %.450s",bread_app_error());
     }
@@ -102,10 +99,10 @@ static void intent(PmUiIntent action) {
     switch(action) {
     case PM_UI_INTENT_HOME:
         pm_backend_cancel_plan(backend);
-        if(!console_mode)(void)bread_app_home(app);
+        (void)bread_app_home(app);
         break;
     case PM_UI_REFRESH:
-        if(ui.page==PM_UI_CHECK && ui.check_running){check_queued=1;dirty=1;}
+        if(ui.page==PM_UI_CHECK && ui.check_running){check_queued=1;}
         else backend_start(PM_REFRESH,NULL);
         break;
     case PM_UI_REPO_REFRESH:backend_start(PM_REFRESH,NULL);break;
@@ -116,8 +113,7 @@ static void intent(PmUiIntent action) {
     case PM_UI_APPLY:backend_start(PM_APPLY,NULL);break;
     case PM_UI_REPO_ADD:case PM_UI_REPO_TOGGLE:case PM_UI_REPO_REMOVE:case PM_UI_REPO_ADDRESS:repo_start(action);break;
     case PM_UI_REBOOT:
-        if(console_mode)snprintf(notice,sizeof notice,"reboot unavailable");
-        else if(!busy()) {
+        if(!busy()) {
             reboot_pid=fork();
             if(reboot_pid==0){execl("/sbin/reboot","reboot",(char*)NULL);_exit(127);}
             if(reboot_pid>0)snprintf(notice,sizeof notice,"reboot requested");
@@ -128,13 +124,12 @@ static void intent(PmUiIntent action) {
     }
 }
 static void key(PmUiKey which) {
-    occupied=0;
     PmUiPage before=ui.page;
     PmUiIntent action=pm_ui_key(&ui,which);
     if((before==PM_UI_CONFIRM || before==PM_UI_REVIEW || before==PM_UI_WAIT) &&
        ui.page!=PM_UI_CONFIRM && ui.page!=PM_UI_REVIEW && ui.page!=PM_UI_WAIT && action!=PM_UI_APPLY)
         pm_backend_cancel_plan(backend);
-    intent(action);dirty=1;
+    intent(action);
 }
 static void poll_work(void) {
     if(reboot_pid>0) {
@@ -184,8 +179,7 @@ static void poll_work(void) {
     else if(progress && !changed)sync_ui();
 }
 static void focus_changed(int active) {
-    occupied=0;dirty=1;
-    if(pm_install_is_open(&install))return;   /* the install widget screen owns focus; leave the surface UI frozen */
+        if(pm_install_is_open(&install))return;   /* the install widget screen owns focus; leave the surface UI frozen */
     /* Only an actual focus epoch invalidates a reviewed confirmation. Native
      * widget depth and per-key generations are SDK routing state. */
     if(ui.page==PM_UI_CONFIRM || ui.page==PM_UI_REVIEW || ui.page==PM_UI_WAIT || ui.page==PM_UI_REBOOT_CONFIRM) {
@@ -201,34 +195,6 @@ static void observe_focus(void) {
         focus_epoch=state.focus_epoch;focus_changed(state.focused&&state.root_current);
     }
 }
-static void console_frame(void) {
-    int computer,routable;const char *line=pm_ui_line(&ui,&computer,&routable);
-    uint32_t *unicode;size_t n;
-    if(!pm_text_decode(line,&unicode,&n)){pm_ui_set_extent(&ui,n);free(unicode);}
-    printf("[%zu cells; pan %zu] %s\n",ui.width,ui.pan,line);fflush(stdout);dirty=0;
-}
-static int console(void) {
-    char *line=NULL;size_t capacity=0;console_frame();
-    while(getline(&line,&capacity,stdin)>0) {
-        line[strcspn(line,"\r\n")]=0;poll_work();
-        if(!strcmp(line,"quit"))break;
-        if(!strcmp(line,"wait")){while(busy()||check_queued){poll_work();usleep(10000);}poll_work();}
-        else if(ui.page==PM_UI_CHECK && !ui.check_running)key(PM_UI_ENTER);
-        else if(!strcmp(line,"down"))key(PM_UI_NEXT);
-        else if(!strcmp(line,"up"))key(PM_UI_PREVIOUS);
-        else if(!strcmp(line,"enter"))key(PM_UI_ENTER);
-        else if(!strcmp(line,"back"))key(PM_UI_BACK);
-        else if(!strcmp(line,"home"))key(PM_UI_HOME);
-        else if(!strcmp(line,"left"))key(PM_UI_LEFT);
-        else if(!strcmp(line,"right"))key(PM_UI_RIGHT);
-        else if(!strcmp(line,"backspace"))pm_ui_backspace(&ui);
-        else if(!strncmp(line,"type ",5)) {
-            uint32_t *text;size_t n;if(!pm_text_decode(line+5,&text,&n)){for(size_t i=0;i<n;i++)pm_ui_character_at(&ui,text[i],(unsigned long long)pm_monotonic_tick()*125u);free(text);}
-        }
-        console_frame();
-    }
-    free(line);return 0;
-}
 static void close_native(void) {
     while(app) {
         int closed=bread_app_close(app);
@@ -238,7 +204,7 @@ static void close_native(void) {
     }
 }
 int main(int argc,char **argv) {
-    const char *opkg=NULL;int daemon=0,width=20;
+    int daemon=0,width=20;
     for(int i=1;i<argc;i++) {
         if(!strcmp(argv[i],"--version")){puts("Package Manager 0.2-13");return 0;}
         else if(!strcmp(argv[i],"--probe")) {
@@ -248,16 +214,11 @@ int main(int argc,char **argv) {
             else fprintf(stderr,"Package Manager shared native SDK probe failed: %s\n",bread_app_error());
             return good?0:3;
         }
-        else if(!strcmp(argv[i],"--console"))console_mode=1;
         else if(!strcmp(argv[i],"--daemon"))daemon=1;
-        else if(!strcmp(argv[i],"--root") && i+1<argc)root=argv[++i];
-        else if(!strcmp(argv[i],"--opkg") && i+1<argc)opkg=argv[++i];
-        else if(!strcmp(argv[i],"--width") && i+1<argc){const char *value=argv[++i];if(!strcmp(value,"20"))width=20;else if(!strcmp(value,"40"))width=40;else return 2;}
-        else {fputs("Usage: package-manager [--daemon] [--console --width 20|40 --root PATH --opkg PATH]\n",stderr);return 2;}
+        else {fputs("Usage: package-manager [--daemon]\n",stderr);return 2;}
     }
-    if(!console_mode && (*root || opkg)){fputs("Testing paths require --console\n",stderr);return 2;}
     umask(077);signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGHUP,stop);
-    if(daemon && !console_mode) {
+    if(daemon) {
         pid_t child=fork();if(child<0)return 1;if(child)return 0;if(setsid()<0)return 1;
         int null=open("/dev/null",O_RDWR),log=open("/run/package-manager.log",O_WRONLY|O_APPEND|O_CREAT,0600);
         if(null>=0){dup2(null,0);dup2(null,1);if(null>2)close(null);}
@@ -265,7 +226,7 @@ int main(int argc,char **argv) {
     }
     int instance=-1;
     int activity=0;
-    if(!console_mode) {
+    {
         char firmware[160];FILE *versions=fopen("/etc/sw-versions","r");
         if(!versions)return 3;
         int got=fgets(firmware,sizeof firmware,versions)!=NULL;fclose(versions);
@@ -280,12 +241,11 @@ int main(int argc,char **argv) {
         app=bread_app_open(&options);
         if(!app){fprintf(stderr,"Package Manager: %s\n",bread_app_error());return 3;}
     }
-    backend=pm_backend_open(root,opkg);
+    backend=pm_backend_open(root,NULL);
     if(!backend){close_native();if(instance>=0)close(instance);return 4;}
     load_repos();PmUiData initial={pm_backend_catalog(backend),&repos,pm_backend_plan(backend),0,pm_reboot_pending(root),"",""};
     pm_ui_init(&ui,(size_t)width,&initial);backend_start(PM_LOAD,NULL);
-    if(console_mode)console();
-    else {
+    {
         if(pm_widget_open(&widgets,app,&ui)<0)fprintf(stderr,"Package Manager: %s\n",bread_app_error());
         observe_focus();
         while(!stopping||busy()) {
