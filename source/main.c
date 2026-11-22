@@ -7,6 +7,7 @@
 #include "text.h"
 #include "runtime.h"
 #include "install_view.h"
+#include "widget_ui.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -25,6 +26,7 @@ static PmUi ui;
 static PmBackend *backend;
 static PmRepos repos;
 static PmInstall install;
+static PmWidgetUi widgets;
 static BreadApp *app;
 static const char *root="";
 static int console_mode,dirty=1,reboot_latched;
@@ -199,91 +201,6 @@ static void observe_focus(void) {
         focus_epoch=state.focus_epoch;focus_changed(state.focused&&state.root_current);
     }
 }
-static unsigned surface_flags(void) {
-    unsigned flags=ui.page==PM_UI_MENU?0:BRT_CAN_BACK;
-    if(ui.page==PM_UI_CHECK&&!ui.check_running)flags|=BRT_DISMISS_ANY;
-    if(ui.editing)flags|=BRT_EDITING;
-    return flags;
-}
-static uint64_t view_identity(void) {
-    /* Values and pan are deliberately absent: multi-character SDK text input
-     * must survive editing. Semantic row/page changes clear queued old input. */
-    const uint64_t values[]={(uint64_t)ui.page,ui.row,(uint64_t)ui.editing,ui.repo_index,
-        (uint64_t)ui.parent,ui.parent_row,(uint64_t)ui.check_running,
-        ui.data.catalog?ui.data.catalog->revision:0};
-    uint64_t hash=UINT64_C(1469598103934665603);
-    for(size_t i=0;i<sizeof(values)/sizeof(values[0]);i++) {
-        uint64_t value=values[i];
-        for(unsigned byte=0;byte<8;byte++){hash^=(unsigned char)value;hash*=UINT64_C(1099511628211);value>>=8;}
-    }
-    for(const unsigned char *p=(const unsigned char *)ui.package_name;*p;p++){hash^=*p;hash*=UINT64_C(1099511628211);}
-    return hash;
-}
-static int update_surface(void) {
-    int result=bread_app_surface(app,view_identity(),surface_flags());
-    if(result<0){snprintf(notice,sizeof notice,"view unavailable: %.450s",bread_app_error());dirty=1;}
-    return result==0;
-}
-static int check_blocks_input(const BrtInput *event) {
-    if(ui.page!=PM_UI_CHECK||!ui.check_running)return 0;
-    return event->kind!=BRT_INPUT_COMMAND || (event->command!=BRT_COMMAND_BACK&&
-        event->command!=BRT_COMMAND_PAN_LEFT&&event->command!=BRT_COMMAND_PAN_RIGHT);
-}
-static void dispatch(const BrtInput *event) {
-    if(event->kind==BRT_INPUT_STATE){observe_focus();return;}
-    BrtState state;
-    if(!app||bread_app_state(app,&state)||!state.focused||!state.root_current||
-       state.native_depth||state.focus_transition||event->generation!=state.generation)return;
-    if(check_blocks_input(event))return;
-    if(event->kind==BRT_INPUT_COMMAND) {
-        switch(event->command) {
-        case BRT_COMMAND_PREVIOUS:key(PM_UI_PREVIOUS);break;
-        case BRT_COMMAND_NEXT:case BRT_COMMAND_TAB:key(PM_UI_NEXT);break;
-        case BRT_COMMAND_FIRST:pm_ui_edge(&ui,0);break;
-        case BRT_COMMAND_LAST:pm_ui_edge(&ui,1);break;
-        case BRT_COMMAND_SELECT:key(PM_UI_ENTER);break;
-        case BRT_COMMAND_BACK:key(PM_UI_BACK);break;
-        case BRT_COMMAND_PAN_LEFT:key(PM_UI_LEFT);break;
-        case BRT_COMMAND_PAN_RIGHT:key(PM_UI_RIGHT);break;
-        case BRT_COMMAND_BACKSPACE:pm_ui_backspace(&ui);break;
-        case BRT_COMMAND_DISMISS:
-            if(ui.page==PM_UI_CHECK&&!ui.check_running)key(PM_UI_ENTER);
-            break;
-        default:return;
-        }
-    } else if(event->kind==BRT_INPUT_ROUTE) {
-        int computer,routable;(void)pm_ui_line(&ui,&computer,&routable);
-        if(routable&&event->value<occupied)key(PM_UI_ENTER);else return;
-    } else if(event->kind==BRT_INPUT_TEXT) {
-        if(event->value==' '&&!ui.editing)key(PM_UI_ENTER);
-        else (void)pm_ui_character_at(&ui,event->value,(unsigned long long)pm_monotonic_tick()*125u);
-    } else return; /* Raw/native/global keys belong entirely to the SDK. */
-    occupied=0;dirty=1;
-}
-static void native_frame(void) {
-    int working=busy()||check_queued||ui.check_running;
-    ui.width=bread_app_content_width(app,working,-1);
-    int computer,routable;const char *line=pm_ui_line(&ui,&computer,&routable);
-    if(ui.page==PM_UI_CHECK&&check_queued)line="waiting";
-    const char *spoken=line;
-    if(ui.editing)spoken=ui.page==PM_UI_SEARCH?"search text":
-        ui.page==PM_UI_ADD_REPO&&ui.row<2?"name":"address";
-    BreadAppFrame frame={.text=line,.speech_text=spoken,.computer=computer,.pan=ui.pan,
-        .context=((unsigned long)ui.page<<24)|(unsigned long)ui.row,.busy=working,.percent=-1};
-    size_t extent=0,used=0;
-    if(bread_app_present(app,&frame,&extent,&used)) {
-        occupied=used;size_t previous=ui.pan;pm_ui_set_extent(&ui,extent);dirty=previous!=ui.pan;
-        if(result_pending&&!working&&ui.page==PM_UI_STATUS&&ui.row==0)result_pending=0;
-    } else {
-        occupied=0;
-        BrtState state;
-        if(!bread_app_state(app,&state)&&state.focused&&state.root_current&&!state.native_depth&&!state.focus_transition) {
-            BreadAppFrame fallback={.text="display failed",.speech_text="display failed",
-                .computer=1,.context=(unsigned long)-1,.busy=working,.percent=-1};
-            (void)bread_app_present(app,&fallback,&extent,&used);
-        }
-    }
-}
 static void console_frame(void) {
     int computer,routable;const char *line=pm_ui_line(&ui,&computer,&routable);
     uint32_t *unicode;size_t n;
@@ -359,7 +276,7 @@ int main(int argc,char **argv) {
         width=bread_app_cells();
         if(!width||bread_app_abi_version()!=BREAD_APP_ABI_VERSION)return 3;
         BreadAppOptions options={.name="package manager",.service_name="com.humanware.app.package_manager",
-            .activity=activity,.width=(size_t)width};
+            .activity=activity,.width=(size_t)width,.flags=BREAD_APP_WIDGETS};
         app=bread_app_open(&options);
         if(!app){fprintf(stderr,"Package Manager: %s\n",bread_app_error());return 3;}
     }
@@ -369,20 +286,24 @@ int main(int argc,char **argv) {
     pm_ui_init(&ui,(size_t)width,&initial);backend_start(PM_LOAD,NULL);
     if(console_mode)console();
     else {
+        if(pm_widget_open(&widgets,app,&ui)<0)fprintf(stderr,"Package Manager: %s\n",bread_app_error());
         observe_focus();
         while(!stopping||busy()) {
-            if(!pm_install_is_open(&install))(void)update_surface();
-            BrtInput event={0};int ready=bread_app_poll(app,20,&event);
+            BrtInput event={0};int ready=bread_app_poll(app,20,&event);   /* pumps the firmware; widget nav is its own */
             if(ready<0){fprintf(stderr,"Package Manager: %s\n",bread_app_error());break;}
-            int was_install=pm_install_is_open(&install);
-            BreadEvent widget;while(bread_app_event(app,&widget)==1)pm_install_event(&install,&widget);
+            BreadEvent e;
+            while(bread_app_event(app,&e)==1) {
+                if(pm_install_is_open(&install)) {                        /* the install screen's events */
+                    if(pm_install_event(&install,&e))pm_ui_show_status(&ui);
+                    continue;
+                }
+                PmWidgetAction a=pm_widget_event(&widgets,&e);           /* field dialogs handled inside */
+                if(a.kind==PMW_ACTIVATE){ui.row=a.row;key(PM_UI_ENTER);} /* apply like the surface dispatch did */
+                else if(a.kind==PMW_BACK)key(PM_UI_BACK);
+            }
             poll_work();observe_focus();
-            if(was_install&&!pm_install_is_open(&install)){pm_ui_show_status(&ui);sync_ui();}   /* install screen closed: show the result on the surface */
-            if(pm_install_is_open(&install))continue;                 /* the install screen owns the display */
-            int current_surface=update_surface();
-            if(ready>0&&current_surface)dispatch(&event);
-            (void)update_surface();
-            native_frame(); /* The SDK caches translation, frames and speech. */
+            if(result_pending&&!busy()&&ui.page!=PM_UI_CHECK){pm_ui_show_status(&ui);result_pending=0;}
+            if(!pm_install_is_open(&install))pm_widget_render(&widgets);  /* the install screen owns the display while open */
         }
     }
     while(busy()) {

@@ -518,18 +518,18 @@ void pm_ui_backspace(PmUi *u) {
     size_t cap=0;char *s;if(!u->editing||u->data.busy)return;s=field(u,&cap);if(!s)return;
     size_t n=strlen(s);if(!n)return;do{n--;}while(n&&((unsigned char)s[n]&0xc0)==0x80);s[n]=0;u->pan=0;u->extent=0;
 }
-const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
-    Row r=row_at(u,u->row);const char *text=r.text;
+/* The full display text of ANY row (no panning, no edit-field override), with the per-row
+ * substitutions the surface renderer applies: a detail body line, the updates-count header, and
+ * the confirm transaction verb. The widget driver builds a page's rows from this; pm_ui_line adds
+ * the current-row-only concerns (segment slicing, the editing field value) on top for the console
+ * renderer. Returns a pointer that may alias u->scratch, so a caller copies before the next call. */
+const char *pm_ui_render_row(PmUi *u,size_t row,int *computer) {
+    Row r=row_at(u,row);const char *text=r.text;
     if(r.action==A_DETAIL)text=detail_line(u,r.index);
-    if(u->page==PM_UI_UPDATES&&u->row==0&&upgrade_count(u)){
+    if(u->page==PM_UI_UPDATES&&row==0&&upgrade_count(u)){
         snprintf(u->scratch,sizeof u->scratch,"updates: %zu",upgrade_count(u));text=u->scratch;
     }
-    if(text_page(u->page)&&segmented(u)) {
-        size_t start=text_boundary(text,u->row*TEXT_SEGMENT,u->text_length);
-        size_t end=text_boundary(text,(u->row+1)*TEXT_SEGMENT,u->text_length);
-        size_t length=end-start;memcpy(u->scratch,text+start,length);u->scratch[length]=0;text=u->scratch;
-    }
-    if(u->page==PM_UI_CONFIRM&&u->row==1){
+    if(u->page==PM_UI_CONFIRM&&row==1){
         if(u->requested_action==PM_PLAN_ALL)text="all installed packages";
         else {
             const char *verb=u->requested_action==PM_PLAN_INSTALL?"install":u->requested_action==PM_PLAN_REMOVE?"remove":"update";
@@ -537,8 +537,32 @@ const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
             text=n>=0&&(size_t)n<sizeof u->scratch?u->scratch:u->data.plan?safe(u->data.plan->text):"plan unavailable";
         }
     }
-    if(u->editing){size_t cap;const char *s=field(u,&cap);text=s&&*s?s:"enter text";r.computer=1;}
     if(computer)*computer=r.computer;
+    return text;
+}
+/* -- Widget-driver accessors (the surface renderer does not use these). -- */
+/* The current page is a scrolling text body (a document), not a list of rows. */
+int pm_ui_text_page(const PmUi *u){return text_page(u->page);}
+/* That body as one string (DESCRIPTION/REVIEW/LOG); undefined on other pages. */
+const char *pm_ui_reading_body(const PmUi *u){return view_text(u);}
+/* If ROW is a text-entry field, its backing buffer and capacity (so the driver can open a value
+ * dialog pre-filled with it and copy the answer back, bounded); else NULL. */
+char *pm_ui_field_at(PmUi *u,size_t row,size_t *capacity) {
+    Action a=row_at(u,row).action;
+    if(a==A_QUERY){*capacity=sizeof u->query;return u->query;}
+    if(a==A_NAME){*capacity=sizeof u->name;return u->name;}
+    if(a==A_ADDRESS){*capacity=sizeof u->address;return u->address;}
+    return NULL;
+}
+const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
+    int comp=0;const char *text=pm_ui_render_row(u,u->row,&comp);
+    if(text_page(u->page)&&segmented(u)) {
+        size_t start=text_boundary(text,u->row*TEXT_SEGMENT,u->text_length);
+        size_t end=text_boundary(text,(u->row+1)*TEXT_SEGMENT,u->text_length);
+        size_t length=end-start;memcpy(u->scratch,text+start,length);u->scratch[length]=0;text=u->scratch;
+    }
+    if(u->editing){size_t cap;const char *s=field(u,&cap);text=s&&*s?s:"enter text";comp=1;}
+    if(computer)*computer=comp;
     /* Occupied informational rows still accept routing, with no side effect. */
     if(routable)*routable=*text!=0;
     return text;
