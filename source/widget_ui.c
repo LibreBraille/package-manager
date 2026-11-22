@@ -131,6 +131,9 @@ void pm_widget_render(PmWidgetUi *w) {
         if (w->list_page == u->page && w->list_id == id)
             return;                          /* rows unchanged: leave the firmware's cursor alone */
         build_list(w);
+        /* On a sub-page Exit goes up a level (the app handles BACK and stays open); on the MENU it
+         * leaves the app to the device menu. */
+        bread_app_can_back(w->app, PM_ROOT, u->page != PM_UI_MENU);
         w->list_page = u->page;
         w->list_id = id;
         return;
