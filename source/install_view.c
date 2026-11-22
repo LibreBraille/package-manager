@@ -1,0 +1,109 @@
+#include "install_view.h"
+#include <string.h>
+
+/* The progress row sits at index 0; log rows follow at indices 1..rows. */
+enum { PM_PROGRESS_ID = 1, PM_FIRST_LOG_ID = 1000 };
+
+int pm_install_next_line(const char *log, size_t *offset, char *out, size_t cap) {
+    const char *start = log + *offset;
+    const char *newline = strchr(start, '\n');
+    if (!newline)                            /* no complete line yet */
+        return 0;
+    size_t length = (size_t)(newline - start);
+    size_t copy = cap && length < cap - 1 ? length : (cap ? cap - 1 : 0);
+    if (cap) {
+        memcpy(out, start, copy);
+        out[copy] = 0;
+    }
+    *offset += length + 1;                    /* consume the newline too */
+    return 1;
+}
+
+int pm_install_open(PmInstall *v, BreadApp *app, uint32_t screen, const char *title) {
+    memset(v, 0, sizeof *v);
+    v->app = app;
+    v->screen = screen;
+    v->next_id = PM_FIRST_LOG_ID;
+    v->last_percent = -1;
+    if (bread_app_push(app, screen, 0) < 0)   /* auto-back: Exit closes it (BREAD_EVENT_CLOSED) */
+        return -1;
+    if (bread_app_add_progress(app, screen, PM_PROGRESS_ID, title ? title : "",
+                               BRT_WAIT_PERCENT | BRT_WAIT_STEP) < 0) {
+        bread_app_pop(app, screen);
+        return -1;
+    }
+    v->open = 1;
+    return 0;
+}
+
+static void drop_oldest(PmInstall *v) {
+    /* The oldest log row is index 1, just under the pinned progress row. Removing
+     * it keeps the reader on their row: the runtime preserves the focused item. */
+    while (v->rows > PM_INSTALL_MAX_LOG) {
+        if (bread_app_remove_row(v->app, v->screen, 1) < 0)
+            break;
+        v->rows--;
+    }
+}
+
+void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log) {
+    if (!v->open)
+        return;
+    if (log) {
+        size_t length = strlen(log);
+        if (length < v->shown)               /* log reset under us: resync to its end */
+            v->shown = length;
+        char line[256];
+        while (pm_install_next_line(log, &v->shown, line, sizeof line)) {
+            if (bread_app_insert_row(v->app, v->screen, 1 + v->rows, v->next_id++, line) < 0)
+                break;
+            v->rows++;
+        }
+        drop_oldest(v);
+    }
+    if (percent < 0)
+        percent = 0;
+    else if (percent > 100)
+        percent = 100;
+    /* Update on a percentage change or whenever a stage message is present, so the
+     * step text keeps up. The row is pinned above the log and usually not focused,
+     * so this is silent for the reader. */
+    if (percent != v->last_percent || message) {
+        bread_app_update_progress(v->app, v->screen, PM_PROGRESS_ID,
+                                  (unsigned)percent, 100, message);
+        v->last_percent = percent;
+    }
+}
+
+void pm_install_done(PmInstall *v, int success) {
+    if (!v->open)
+        return;
+    v->done = 1;
+    unsigned percent = success ? 100u : (unsigned)(v->last_percent < 0 ? 0 : v->last_percent);
+    bread_app_update_progress(v->app, v->screen, PM_PROGRESS_ID, percent, 100,
+                              success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED);
+    v->last_percent = (int)percent;
+}
+
+void pm_install_close(PmInstall *v) {
+    if (!v->open)
+        return;
+    bread_app_pop(v->app, v->screen);
+    v->open = 0;
+}
+
+int pm_install_is_open(const PmInstall *v) {
+    return v->open;
+}
+
+int pm_install_event(PmInstall *v, const BreadEvent *e) {
+    if (!v->open || e->screen != v->screen)
+        return 0;
+    /* Exit on the screen: the firmware closes it (auto-back), so just drop our
+     * state -- there is nothing left to pop. */
+    if (e->kind == BREAD_EVENT_CLOSED || e->kind == BREAD_EVENT_BACK) {
+        v->open = 0;
+        return 1;
+    }
+    return 0;
+}

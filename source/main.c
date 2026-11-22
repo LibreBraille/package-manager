@@ -6,6 +6,7 @@
 #include "app.h"
 #include "text.h"
 #include "runtime.h"
+#include "install_view.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -19,9 +20,11 @@
 #include <unistd.h>
 #include "compat.h"
 
+#define PM_INSTALL_SCREEN 900           /* the pushed widget screen for an APPLY's progress + log */
 static PmUi ui;
 static PmBackend *backend;
 static PmRepos repos;
+static PmInstall install;
 static BreadApp *app;
 static const char *root="";
 static int console_mode,dirty=1,reboot_latched;
@@ -65,7 +68,12 @@ static void backend_start(PmAction action,const char *package) {
             ui.awaiting_plan=ui.plan_wait_busy=0;pm_ui_show_status(&ui);
         }
         if(action==PM_REFRESH && check_operation){check_operation=0;pm_ui_check_complete(&ui,0);}
-    } else {last_backend_started=1;backend_action=action;result_pending=0;}
+    } else {
+        last_backend_started=1;backend_action=action;result_pending=0;
+        if(action==PM_APPLY && !console_mode && !pm_install_is_open(&install) &&
+           pm_install_open(&install,app,PM_INSTALL_SCREEN,"installing")<0)
+            snprintf(notice,sizeof notice,"view unavailable: %.450s",bread_app_error());
+    }
     sync_ui();
 }
 static void repo_start(PmUiIntent intent) {
@@ -147,7 +155,11 @@ static void poll_work(void) {
     }
     int progress=pm_backend_progress(backend);
     int changed=pm_backend_poll(backend);
+    if(pm_install_is_open(&install))
+        pm_install_sync(&install,pm_backend_percent(backend),pm_backend_message(backend),pm_backend_log(backend));
     if(changed) {
+        if(pm_install_is_open(&install) && backend_action==PM_APPLY)
+            pm_install_done(&install,!pm_backend_error(backend));
         if((backend_action==PM_APPLY||backend_action==PM_REFRESH)&&!check_queued&&
            !(ui.page==PM_UI_CHECK&&ui.check_running))result_pending=1;
         if(changed<0)snprintf(notice,sizeof notice,"service failed");
@@ -171,6 +183,7 @@ static void poll_work(void) {
 }
 static void focus_changed(int active) {
     occupied=0;dirty=1;
+    if(pm_install_is_open(&install))return;   /* the install widget screen owns focus; leave the surface UI frozen */
     /* Only an actual focus epoch invalidates a reviewed confirmation. Native
      * widget depth and per-key generations are SDK routing state. */
     if(ui.page==PM_UI_CONFIRM || ui.page==PM_UI_REVIEW || ui.page==PM_UI_WAIT || ui.page==PM_UI_REBOOT_CONFIRM) {
@@ -358,10 +371,14 @@ int main(int argc,char **argv) {
     else {
         observe_focus();
         while(!stopping||busy()) {
-            (void)update_surface();
+            if(!pm_install_is_open(&install))(void)update_surface();
             BrtInput event={0};int ready=bread_app_poll(app,20,&event);
             if(ready<0){fprintf(stderr,"Package Manager: %s\n",bread_app_error());break;}
+            int was_install=pm_install_is_open(&install);
+            BreadEvent widget;while(bread_app_event(app,&widget)==1)pm_install_event(&install,&widget);
             poll_work();observe_focus();
+            if(was_install&&!pm_install_is_open(&install)){pm_ui_show_status(&ui);sync_ui();}   /* install screen closed: show the result on the surface */
+            if(pm_install_is_open(&install))continue;                 /* the install screen owns the display */
             int current_surface=update_surface();
             if(ready>0&&current_surface)dispatch(&event);
             (void)update_surface();
@@ -374,6 +391,7 @@ int main(int argc,char **argv) {
         else usleep(10000);
     }
     poll_work();
+    pm_install_close(&install);
     close_native();
     pm_backend_close(backend);pm_repos_free(&repos);
     if(instance>=0)close(instance);
