@@ -3,8 +3,12 @@
 #include <string.h>
 #include <stdio.h>
 
-enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_DIALOG_SCREEN = 801,
-       PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803 };
+enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803 };
+/* Stable widget ids for the inline text fields, one per model buffer. Distinct from action-row ids
+ * (which are row indices) so the two never collide in the root list. */
+enum { PM_FIELD_QUERY = 0x1000, PM_FIELD_NAME, PM_FIELD_ADDRESS };
+
+static uint32_t field_id(const PmUi *u, const char *buffer);
 
 /* The overlay a page wants over the root list. PK_LIST means none (the page is the root list). */
 typedef enum { PK_LIST, PK_DOC, PK_ASK, PK_WAIT } PageKind;
@@ -28,6 +32,13 @@ static uint64_t list_identity(const PmUi *u) {
 #define MIX(value) do { uint64_t x = (uint64_t)(value); \
         for (int i = 0; i < 8; i++) { h ^= (unsigned char)x; h *= 1099511628211ULL; x >>= 8; } } while (0)
     MIX(u->page);
+    /* A text-field page owns its widgets' live values; a rebuild would reset them and discard typing
+     * in progress. Its rows depend only on the page and the (save) error, so ignore everything else
+     * -- in particular a background catalog refresh must not rebuild the page under the user. */
+    if (u->page == PM_UI_SEARCH || u->page == PM_UI_ADD_REPO || u->page == PM_UI_EDIT_ADDRESS) {
+        for (const unsigned char *p = (const unsigned char *)u->error; *p; p++) MIX(*p);
+        return h;
+    }
     MIX(u->repo_index);
     MIX(u->show_all);
     MIX(u->check_running);
@@ -47,12 +58,47 @@ static uint64_t list_identity(const PmUi *u) {
 /* Build (replace) the root list from the current page's rows. Each row's full text comes from
  * pm_ui_render_row, which may alias ui->scratch, so every label is copied before the next call;
  * brt_set_rows copies them into the firmware, so the copies are freed straight after. */
+/* Whether the page has any inline text-field rows. */
+static int has_fields(PmUi *u, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        size_t cap;
+        if (pm_ui_field_at(u, i, &cap))
+            return 1;
+    }
+    return 0;
+}
+
+/* Build a page that mixes inline edit fields with action rows, item by item in page order. An edit
+ * field shows its own label and value and is edited in place; an action row is a plain row. Both a
+ * new field widget and an inserted row land at the container's growing end, so order is preserved. */
+static void build_fields(PmWidgetUi *w, size_t n) {
+    PmUi *u = w->ui;
+    bread_app_rows(w->app, PM_ROOT, NULL, 0);   /* clear to empty */
+    for (size_t i = 0; i < n; i++) {
+        size_t cap;
+        char *field = pm_ui_field_at(u, i, &cap);
+        int computer;
+        const char *label = pm_ui_render_row(u, i, &computer);
+        char copy[128];
+        snprintf(copy, sizeof copy, "%s", label ? label : "");   /* render_row may alias scratch */
+        if (field)
+            bread_app_add_text(w->app, PM_ROOT, field_id(u, field), copy, field, 0);
+        else
+            bread_app_insert_row(w->app, PM_ROOT, i, (uint32_t)i, copy);
+    }
+    bread_app_cursor(w->app, PM_ROOT, u->row < n ? u->row : 0);
+}
+
 static void build_list(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
     if (n == 0) {
         BrtRow empty = { 0, "" };
         bread_app_rows(w->app, PM_ROOT, &empty, 1);
+        return;
+    }
+    if (has_fields(u, n)) {
+        build_fields(w, n);
         return;
     }
     BrtRow *rows = calloc(n, sizeof *rows);
@@ -72,18 +118,30 @@ static void build_list(PmWidgetUi *w) {
     free(labels);
 }
 
-/* The prompt for a field's value dialog, from which buffer it edits. */
-static const char *field_label(const PmUi *u, const char *buffer) {
-    if (buffer == u->query) return "search text";
-    if (buffer == u->name) return "name";
-    return "address";
+/* The widget id for an inline text field, by which model buffer it edits. */
+static uint32_t field_id(const PmUi *u, const char *buffer) {
+    if (buffer == u->query) return PM_FIELD_QUERY;
+    if (buffer == u->name) return PM_FIELD_NAME;
+    return PM_FIELD_ADDRESS;
 }
 
-static void open_dialog(PmWidgetUi *w, size_t row, char *buffer) {
-    if (bread_app_value(w->app, PM_DIALOG_SCREEN, field_label(w->ui, buffer),
-                        buffer, BREAD_TEXT_OK, BREAD_TEXT_CANCEL, 0) == 0) {
-        w->dialog_open = 1;
-        w->dialog_row = row;
+/* Read each inline field's current value from the firmware back into its model buffer. Called when
+ * an action row on a text-field page is activated, so search / save see the text that was typed
+ * (the firmware does not report field edits; it holds the committed value until asked). */
+static void sync_fields(PmWidgetUi *w) {
+    PmUi *u = w->ui;
+    size_t n = pm_ui_rows(u);
+    for (size_t i = 0; i < n; i++) {
+        size_t cap;
+        char *field = pm_ui_field_at(u, i, &cap);
+        if (!field)
+            continue;
+        char text[2048];
+        if (bread_app_text_value(w->app, PM_ROOT, field_id(u, field), text, sizeof text) >= 0) {
+            size_t limit = cap ? cap - 1 : 0;
+            strncpy(field, text, limit);
+            field[limit] = 0;
+        }
     }
 }
 
@@ -116,8 +174,6 @@ static void wait_message(PmWidgetUi *w, char *out, size_t size) {
 
 void pm_widget_render(PmWidgetUi *w) {
     PmUi *u = w->ui;
-    if (w->dialog_open)                      /* value dialog is modal: leave everything beneath it */
-        return;
     int kind = page_kind(u);
 
     /* Drop an overlay that no longer matches the page. */
@@ -164,24 +220,6 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
     PmWidgetAction none = { PMW_NONE, 0 };
     PmUi *u = w->ui;
 
-    if (w->dialog_open && e->screen == PM_DIALOG_SCREEN) {
-        if (e->kind == BREAD_EVENT_ANSWERED) {
-            if (e->value == 1) {             /* confirmed: copy the typed text into the field buffer */
-                size_t cap;
-                char *buffer = pm_ui_field_at(u, w->dialog_row, &cap);
-                char text[2048];
-                if (buffer && bread_app_value_text(w->app, PM_DIALOG_SCREEN, text, sizeof text) >= 0) {
-                    size_t limit = cap ? cap - 1 : 0;
-                    strncpy(buffer, text, limit);
-                    buffer[limit] = 0;
-                }
-            }
-            w->dialog_open = 0;              /* the firmware pops an answered value dialog */
-            w->list_id = 0;                  /* force a rebuild so the field's new value shows */
-        }
-        return none;
-    }
-
     /* Ask dialog: its answer is the confirm (last) row or cancel. */
     if (w->overlay == PK_ASK && e->screen == PM_ASK_SCREEN && e->kind == BREAD_EVENT_ANSWERED) {
         w->overlay = PK_LIST;                /* the firmware pops an answered dialog */
@@ -202,14 +240,11 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
 
     if (e->screen == PM_ROOT) {
         if (e->kind == BREAD_EVENT_ACTIVATED) {
-            size_t row = e->row;             /* id == row index */
-            size_t cap;
-            char *buffer = pm_ui_field_at(u, row, &cap);
-            if (buffer) {                    /* a text field: edit it in a value dialog */
-                open_dialog(w, row, buffer);
-                return none;
-            }
-            return (PmWidgetAction){ PMW_ACTIVATE, row };
+            /* An inline text field edits in place, so the firmware never reports it activated; only
+             * action rows arrive here (id == row index). On a text-field page, read the fields'
+             * current values into the model buffers first so the action (search, save) sees them. */
+            sync_fields(w);
+            return (PmWidgetAction){ PMW_ACTIVATE, e->row };
         }
         if (e->kind == BREAD_EVENT_BACK)
             return (PmWidgetAction){ PMW_BACK, 0 };

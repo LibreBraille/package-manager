@@ -161,7 +161,9 @@ static Row row_at(const PmUi *u,size_t row) {
         break;
     }
     case PM_UI_SEARCH:
-        ROW("search text",0,A_QUERY,0); ROW(*u->query?u->query:"enter search text",1,A_QUERY,0); ROW("search",0,A_SEARCH_GO,0); break;
+        /* One inline text-field row (the widget driver renders it as an edit field showing the
+         * query); its value lives in u->query. See pm_ui_field_at. */
+        ROW("search text",0,A_QUERY,0); ROW("search",0,A_SEARCH_GO,0); break;
     case PM_UI_PACKAGE: {
         const PmPackage *p=package(u);
         if(!p) { ROW("package unavailable",0,A_NONE,0); break; }
@@ -192,11 +194,11 @@ static Row row_at(const PmUi *u,size_t row) {
         break;
     }
     case PM_UI_ADD_REPO:
-        ROW("name",0,A_NAME,0); ROW(*u->name?u->name:"enter name",1,A_NAME,0);
-        ROW("address",0,A_ADDRESS,0); ROW(*u->address?u->address:"enter address",1,A_ADDRESS,0);
+        /* Inline text-field rows (name, address); their values live in u->name / u->address. */
+        ROW("name",0,A_NAME,0); ROW("address",0,A_ADDRESS,0);
         ROW("save repository",0,A_SAVE_REPO,0); if(*u->error) ROW(u->error,0,A_NONE,0); break;
     case PM_UI_EDIT_ADDRESS:
-        ROW("address",0,A_ADDRESS,0); ROW(*u->address?u->address:"enter address",1,A_ADDRESS,0);
+        ROW("address",0,A_ADDRESS,0);
         ROW("save address",0,A_SAVE_ADDRESS,0); if(*u->error) ROW(u->error,0,A_NONE,0); break;
     case PM_UI_REMOVE_REPO:
         ROW("cancel",0,A_CANCEL,0);
@@ -228,7 +230,7 @@ static Row row_at(const PmUi *u,size_t row) {
     case PM_UI_REBOOT_CONFIRM: ROW("cancel",0,A_CANCEL,0); ROW("reboot now",0,A_REBOOT_NOW,0); break;
     case PM_UI_HELP:
         ROW("navigation",0,A_NONE,0); ROW("up and down select a row or read more text in long descriptions, plans and details. enter or routing opens a row. the center selects on ereader and opens home on other models. left and right pan. space+e returns, or exits at the main menu. space+h opens home; ereader also uses space+m.",0,A_NONE,0);
-        ROW("searching",0,A_NONE,0); ROW("enter search text, type a query, then choose search. names and descriptions are matched without case sensitivity. in package lists, type a name prefix to jump. pause briefly to start a new prefix.",0,A_NONE,0);
+        ROW("searching",0,A_NONE,0); ROW("on search text, press enter, type a query and press enter again to keep it, then choose search. names and descriptions are matched without case sensitivity. in package lists, type a name prefix to jump. pause briefly to start a new prefix.",0,A_NONE,0);
         ROW("package changes",0,A_NONE,0); ROW("review the complete plan before install now, remove now or update now. cancel is selected first. a running change continues after back or home. reboot requirements may be unspecified.",0,A_NONE,0);
         ROW("repositories",0,A_NONE,0); ROW("add an opkg repository name and address. removing a repository leaves installed packages installed. managed bread addresses use the target selector.",0,A_NONE,0);
         ROW("advanced",0,A_NONE,0); ROW("lists show openbread packages for this unit. advanced, at the bottom of the main menu, has other packages. enable it to list individual packages from other repositories. check for updates opens results with install updates when updates are available, including dependencies. not for this unit marks an installed openbread package that no longer matches after a firmware change.",0,A_NONE,0); break;
@@ -247,11 +249,11 @@ size_t pm_ui_rows(const PmUi *u) {
         n=match_count(u);return 1+(upgrade_count(u)?1:0)+(u->data.catalog&&u->data.catalog->stale?1:0)+(n?n:upgrade_count(u)?1:0);
     case PM_UI_PACKAGE: { const PmPackage *p=package(u); return p?12+(*safe(p->installed)?(p->upgradable?2:1):p->available?1:0)+(p->reboot?1:0)+(p->mismatch?1:0):1; }
     case PM_UI_ADVANCED:return 2;
-    case PM_UI_SEARCH:return 3;
+    case PM_UI_SEARCH:return 2;
     case PM_UI_REPOS:return (u->data.repos?u->data.repos->count:0)+1;
     case PM_UI_REPO:return u->data.repos&&u->repo_index<u->data.repos->count?6:1;
-    case PM_UI_ADD_REPO:return 5+(*u->error?1:0);
-    case PM_UI_EDIT_ADDRESS:return 3+(*u->error?1:0);
+    case PM_UI_ADD_REPO:return 3+(*u->error?1:0);
+    case PM_UI_EDIT_ADDRESS:return 2+(*u->error?1:0);
     case PM_UI_REMOVE_REPO:return 3+(u->data.repos&&u->repo_index<u->data.repos->count?2:0);
     case PM_UI_WAIT:return 3;
     case PM_UI_CHECK:return 1;
