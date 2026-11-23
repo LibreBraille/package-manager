@@ -105,20 +105,20 @@ void pm_install_done(PmInstall *v, int success) {
      * The result goes in first, under the progress row, so removing a focused progress row lands
      * the cursor on the result rather than on the oldest log line; the log rows keep their places. */
     const char *result = success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED;
-    if (bread_app_insert_row(v->app, v->screen, 1, PM_RESULT_ID, result) < 0)
-        return;
-    if (bread_app_remove_row(v->app, v->screen, 0) < 0)
-        return;
-    /* Removing the focused row only shows the row the cursor lands on; say the result either way. */
-    if (v->focused == PM_PROGRESS_ID || v->focused == PM_RESULT_ID) {
+    int on_progress = v->focused == PM_PROGRESS_ID;
+    if (bread_app_insert_row(v->app, v->screen, 1, PM_RESULT_ID, result) >= 0 &&
+        bread_app_remove_row(v->app, v->screen, 0) >= 0 && on_progress) {
+        /* Removing the focused row shows the row the cursor lands on, the result, and
+         * Container::displayCurrentItem(true) speaks it (Prompt::refreshDisplay plays its label). */
         v->focused = PM_RESULT_ID;
-        bread_app_cursor(v->app, v->screen, 0);   /* shown and announced */
-    } else {                                      /* the reader stays on their log line */
-        char spoken[128];
-        if (bread_app_translate(v->app, result, 1, spoken, sizeof spoken) < 0)
-            snprintf(spoken, sizeof spoken, "%s", success ? "completed" : "failed");
-        bread_app_speak(v->app, spoken);
+        return;
     }
+    /* The reader is on a log line, or the progress row could not be replaced: say the result,
+     * interrupting, without moving them. */
+    char spoken[128];
+    if (bread_app_translate(v->app, result, 1, spoken, sizeof spoken) < 0)
+        snprintf(spoken, sizeof spoken, "%s", success ? "completed" : "failed");
+    bread_app_speak(v->app, spoken);
 }
 
 void pm_install_close(PmInstall *v) {

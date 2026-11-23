@@ -32,8 +32,8 @@ int pm_install_open(PmInstall *v, BreadApp *app, uint32_t screen, const char *ti
  * oldest lines past PM_INSTALL_MAX_LOG. A no-op unless the view is open. */
 void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log, size_t written);
 /* The transaction finished. Replace the progress row with a static completed/failed row and
- * announce it, moving the cursor onto it when the reader was on the progress row and otherwise
- * speaking it without moving them from the log line they are reading. */
+ * announce it once: a reader on the progress row lands on the result, which the runtime shows and
+ * speaks; a reader on a log line stays there and hears the result, interrupting. */
 void pm_install_done(PmInstall *v, int success);
 /* Pop the screen (safe if already closed). */
 void pm_install_close(PmInstall *v);
