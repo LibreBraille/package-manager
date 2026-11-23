@@ -23,7 +23,11 @@ typedef struct {
     BreadApp *app;
     PmUi *ui;
     uint32_t list_page;     /* page the root list reflects, or PMW_NO_PAGE */
-    uint64_t list_id;       /* identity of the root list's content, to rebuild only on change */
+    uint64_t list_id;       /* identity of the root list's content, to update only on change */
+    char **shown;           /* the root list's labels and row ids as last set, in display order */
+    uint32_t *ids;
+    size_t shown_n;
+    uint32_t next_id;       /* id for the next row inserted by an in-place update */
     int overlay;            /* the overlay kind currently up (PK_LIST = none; see widget_ui.c) */
     uint32_t overlay_page;  /* the page that overlay belongs to */
     char wait_msg[128];     /* the message last set on the wait screen */
@@ -32,12 +36,13 @@ typedef struct {
 /* Build the root list for the current page. Returns 0, or -1 with bread_app_error() set. */
 int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui);
 /* Reconcile the widget tree with ui->page and its rows (after navigation or a backend update):
- * rebuild the root list when its content changed, and push/pop/update the document, ask dialog or
+ * build the root list for a new page, or update the changed rows of the same page in place (the
+ * reader stays on their row), and push/pop/update the document, ask dialog or
  * wait screen the page calls for. Returns 0, or -1 when the page's overlay could not be shown (an
  * error is shown): the caller then steps back with pm_ui_key(PM_UI_BACK) and renders again, so the
  * page matches the root list still showing. */
 int pm_widget_render(PmWidgetUi *w);
-/* Interpret one drained SDK event. An ask dialog's answer maps to its confirm or cancel row. A row
+/* Interpret one drained SDK event. A row focused on the root list becomes ui->row. An ask dialog's answer maps to its confirm or cancel row. A row
  * activation returns {PMW_ACTIVATE,row}; when that row is an action on a text-field page, the inline
  * fields' current values are first read back into the model buffers so the action sees them. Exit,
  * or closing a document or wait screen, returns {PMW_BACK}. The caller applies it with pm_ui_key,

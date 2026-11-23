@@ -4,8 +4,7 @@
 #include <stdio.h>
 
 enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803, PM_NOTE_SCREEN = 804 };
-/* Stable widget ids for the inline text fields, one per model buffer. Distinct from action-row ids
- * (which are row indices) so the two never collide in the root list. */
+/* Stable widget ids for the inline text fields, one per model buffer, above any action-row id. */
 enum { PM_FIELD_QUERY = 0x1000, PM_FIELD_NAME, PM_FIELD_ADDRESS };
 
 static uint32_t field_id(const PmUi *u, const char *buffer);
@@ -24,9 +23,9 @@ static uint32_t overlay_screen(int kind) {
     return kind == PK_DOC ? PM_DOC_SCREEN : kind == PK_ASK ? PM_ASK_SCREEN : PM_WAIT_SCREEN;
 }
 
-/* Hash of the model state that determines the root list's rows, so the list is rebuilt only when
- * its content actually changes (a rebuild re-announces the focused row). ui->row is excluded: the
- * firmware owns the cursor within a shown list. */
+/* Hash of the model state that determines the root list's rows, so the list is updated only when
+ * its content actually changes. ui->row is excluded: the firmware owns the cursor within a shown
+ * list. */
 static uint64_t list_identity(PmUi *u) {
     uint64_t h = 1469598103934665603ULL;
 #define MIX(value) do { uint64_t x = (uint64_t)(value); \
@@ -54,7 +53,7 @@ static uint64_t list_identity(PmUi *u) {
     for (const unsigned char *p = (const unsigned char *)u->error; *p; p++) MIX(*p);
     /* The pages whose rows show the backend's busy state, stage message or log (the menu's
      * working/status row, the status page and its log lines, a finished check's result) are
-     * hashed by what they display, so a change there always rebuilds. The status page's log
+     * hashed by what they display, so a change there always updates them. The status page's log
      * lines (its last detail_rows rows) can be many and this runs every tick, so they count by
      * their number, the log they come from (each backend update is a new string) and the last
      * line, rather than line by line. */
@@ -107,36 +106,125 @@ static void build_fields(PmWidgetUi *w, size_t n) {
     bread_app_cursor(w->app, PM_ROOT, u->row < n ? u->row : 0);
 }
 
-/* Build (replace) the root list from the current page's rows. Each row's full text comes from
- * pm_ui_render_row, which may alias ui->scratch, so every label is copied before the next call.
- * brt_set_rows copies the labels into the firmware, so the copies are freed straight after. */
+static void forget_shown(PmWidgetUi *w) {
+    for (size_t i = 0; i < w->shown_n; i++) free(w->shown[i]);
+    free(w->shown); free(w->ids);
+    w->shown = NULL; w->ids = NULL; w->shown_n = 0;
+}
+
+/* The current page's labels, copied: pm_ui_render_row may alias ui->scratch. NULL if out of memory. */
+static char **render_labels(PmUi *u, size_t n) {
+    char **labels = calloc(n ? n : 1, sizeof *labels);
+    for (size_t i = 0; labels && i < n; i++) {
+        int computer;
+        const char *text = pm_ui_render_row(u, i, &computer);
+        if (!(labels[i] = strdup(text ? text : ""))) {
+            while (i--) free(labels[i]);
+            free(labels); labels = NULL;
+        }
+    }
+    return labels;
+}
+
+/* Replace the root list with LABELS (taken over) as rows 0..n-1 with ids 0..n-1. CURSOR puts the
+ * reader on ui->row (a new page); otherwise the cursor keeps its index, clamped. */
+static void set_rows(PmWidgetUi *w, char **labels, size_t n, int cursor) {
+    PmUi *u = w->ui;
+    BrtRow empty = { 0, "" };
+    BrtRow *rows = n ? calloc(n, sizeof *rows) : NULL;
+    uint32_t *ids = calloc(n ? n : 1, sizeof *ids);
+    forget_shown(w);
+    if ((n && !rows) || !ids) {
+        for (size_t i = 0; i < n; i++) free(labels[i]);
+        free(labels); free(rows); free(ids);
+        return;
+    }
+    for (size_t i = 0; i < n; i++) { rows[i].id = ids[i] = (uint32_t)i; rows[i].label = labels[i]; }
+    bread_app_rows(w->app, PM_ROOT, n ? rows : &empty, n ? n : 1);
+    if (cursor)
+        bread_app_cursor(w->app, PM_ROOT, u->row < n ? u->row : 0);
+    free(rows);
+    if (!n) { free(labels); labels = NULL; free(ids); ids = NULL; }
+    w->shown = labels; w->ids = ids; w->shown_n = n; w->next_id = (uint32_t)n;
+}
+
+/* Build the root list for a page newly shown, with the cursor on its model row. */
 static void build_list(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
-    if (n == 0) {
-        BrtRow empty = { 0, "" };
-        bread_app_rows(w->app, PM_ROOT, &empty, 1);
-        return;
-    }
-    if (has_fields(u, n)) {
+    if (n && has_fields(u, n)) {
+        forget_shown(w);
         build_fields(w, n);
         return;
     }
-    BrtRow *rows = calloc(n, sizeof *rows);
-    char **labels = calloc(n, sizeof *labels);
-    if (!rows || !labels) { free(rows); free(labels); return; }
-    for (size_t i = 0; i < n; i++) {
-        int computer;
-        const char *text = pm_ui_render_row(u, i, &computer);
-        labels[i] = strdup(text ? text : "");
-        rows[i].id = (uint32_t)i;                  /* id == row index: ACTIVATED reports it back */
-        rows[i].label = labels[i] ? labels[i] : "";
+    char **labels = render_labels(u, n);
+    if (labels)
+        set_rows(w, labels, n, 1);
+}
+
+/* The same page with new content: relabel, insert and remove only the rows that changed, so the
+ * firmware keeps the reader on their row and does not read the list again. Rows between the
+ * unchanged first and last ones are relabelled in place, then the difference in count is inserted
+ * or removed there. Many changes (a refreshed package list) replace the rows instead, which keeps
+ * the cursor's index. */
+static void update_list(PmWidgetUi *w) {
+    PmUi *u = w->ui;
+    size_t n = pm_ui_rows(u);
+    if (!w->shown || !n || has_fields(u, n)) {
+        build_list(w);
+        return;
     }
-    bread_app_rows(w->app, PM_ROOT, rows, n);
-    bread_app_cursor(w->app, PM_ROOT, u->row < n ? u->row : 0);
-    for (size_t i = 0; i < n; i++) free(labels[i]);
-    free(rows);
+    char **labels = render_labels(u, n);
+    if (!labels)
+        return;
+    size_t old = w->shown_n, head = 0, tail = 0;
+    while (head < old && head < n && !strcmp(w->shown[head], labels[head])) head++;
+    while (tail < old - head && tail < n - head && !strcmp(w->shown[old - 1 - tail], labels[n - 1 - tail])) tail++;
+    size_t was = old - head - tail, now = n - head - tail, both = was < now ? was : now;
+    size_t changes = (was > now ? was - now : now - was);
+    for (size_t i = 0; i < both; i++) changes += strcmp(w->shown[head + i], labels[head + i]) != 0;
+    char **shown = changes <= 64 ? realloc(w->shown, n * sizeof *shown) : NULL;
+    uint32_t *ids = shown ? realloc(w->ids, n * sizeof *ids) : NULL;
+    if (shown) w->shown = shown;
+    if (ids) w->ids = ids;
+    if (!shown || !ids) {
+        set_rows(w, labels, n, 0);
+        return;
+    }
+    int failed = 0;
+    for (size_t i = 0; i < both; i++) {
+        size_t at = head + i;
+        if (strcmp(w->shown[at], labels[at]) && bread_app_label(w->app, PM_ROOT, at, labels[at]) < 0) failed = 1;
+        free(w->shown[at]); w->shown[at] = labels[at];
+    }
+    if (now > was) {           /* insert the new middle rows after the relabelled ones */
+        size_t extra = now - was, at = head + both;
+        memmove(w->shown + at + extra, w->shown + at, (old - at) * sizeof *w->shown);
+        memmove(w->ids + at + extra, w->ids + at, (old - at) * sizeof *w->ids);
+        for (size_t i = 0; i < extra; i++) {
+            w->shown[at + i] = labels[at + i]; w->ids[at + i] = w->next_id++;
+            if (bread_app_insert_row(w->app, PM_ROOT, at + i, w->ids[at + i], labels[at + i]) < 0) failed = 1;
+        }
+    } else if (was > now) {    /* remove the old middle rows left over */
+        size_t extra = was - now, at = head + both;
+        for (size_t i = 0; i < extra; i++) {
+            free(w->shown[at + i]);
+            if (bread_app_remove_row(w->app, PM_ROOT, at) < 0) failed = 1;
+        }
+        memmove(w->shown + at, w->shown + at + extra, (old - at - extra) * sizeof *w->shown);
+        memmove(w->ids + at, w->ids + at + extra, (old - at - extra) * sizeof *w->ids);
+    }
+    for (size_t i = 0; i < tail; i++) free(labels[n - tail + i]);   /* kept: the old copies stand */
     free(labels);
+    w->shown_n = n;
+    if (failed)                /* the list no longer matches what was asked: set it whole */
+        set_rows(w, render_labels(u, n), n, 0);
+}
+
+/* The display index of root row ID, or -1. */
+static long shown_index(const PmWidgetUi *w, uint32_t id) {
+    for (size_t i = 0; i < w->shown_n; i++) if (w->ids[i] == id) return (long)i;
+    return -1;
 }
 
 /* The widget id for an inline text field, by which model buffer it edits. */
@@ -214,7 +302,10 @@ int pm_widget_render(PmWidgetUi *w) {
         uint64_t id = list_identity(u);
         if (w->list_page == u->page && w->list_id == id)
             return 0;                        /* rows unchanged: leave the firmware's cursor alone */
-        build_list(w);
+        if (w->list_page == u->page)
+            update_list(w);
+        else
+            build_list(w);
         /* On a sub-page Exit goes up a level (the app handles BACK and stays open); on the MENU it
          * leaves the app to the device menu. */
         bread_app_can_back(w->app, PM_ROOT, u->page != PM_UI_MENU);
@@ -279,19 +370,30 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
     if (e->screen == PM_ROOT) {
         /* A row means what the root list showed. If the model has moved to another page since the
          * list was built (an overlay that is not up yet, or failed), its rows are not this page's. */
-        if (e->kind == BREAD_EVENT_ACTIVATED && w->list_page != u->page)
+        if ((e->kind == BREAD_EVENT_ACTIVATED || e->kind == BREAD_EVENT_FOCUSED) && w->list_page != u->page)
             return none;
+        /* The firmware moves the cursor; the model follows it, so a page update and the next
+         * page built from this one start from the reader's row. */
+        if (e->kind == BREAD_EVENT_FOCUSED && e->value >= 0 && (size_t)e->value < pm_ui_rows(u)) {
+            u->row = (size_t)e->value;
+            return none;
+        }
         if (e->kind == BREAD_EVENT_ACTIVATED) {
             /* An inline text field edits in place, so the firmware never reports it activated and
-             * only action rows arrive here (id == row index). On a text-field page, read the fields'
-             * current values into the model buffers first so the action (search, save) sees them. */
+             * only action rows arrive here. Their ids are display indices on a page built whole
+             * (and on text-field pages); rows inserted by an update have their own ids, so map the
+             * id to the row it is now. On a text-field page, read the fields' current values into
+             * the model buffers first so the action (search, save) sees them. */
+            long row = w->shown ? shown_index(w, e->row) : (long)e->row;
+            if (row < 0)
+                return none;
             if (sync_fields(w) < 0) {
                 /* Show a message over the page. The fields keep what was typed so the reader can
                  * shorten it, and the action does not run. */
                 bread_app_message(w->app, PM_NOTE_SCREEN, "text too long", 0, 6);
                 return none;
             }
-            return (PmWidgetAction){ PMW_ACTIVATE, e->row };
+            return (PmWidgetAction){ PMW_ACTIVATE, (size_t)row };
         }
         if (e->kind == BREAD_EVENT_BACK)
             return (PmWidgetAction){ PMW_BACK, 0 };
