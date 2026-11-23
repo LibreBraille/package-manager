@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 
-enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803 };
+enum { PM_ROOT = 0, PM_DOC_SCREEN = 800, PM_WAIT_SCREEN = 802, PM_ASK_SCREEN = 803, PM_NOTE_SCREEN = 804 };
 /* Stable widget ids for the inline text fields, one per model buffer. Distinct from action-row ids
  * (which are row indices) so the two never collide in the root list. */
 enum { PM_FIELD_QUERY = 0x1000, PM_FIELD_NAME, PM_FIELD_ADDRESS };
@@ -147,22 +147,29 @@ static uint32_t field_id(const PmUi *u, const char *buffer) {
 
 /* Read each inline field's current value from the firmware back into its model buffer. Called when
  * an action row on a text-field page is activated, so search / save see the text that was typed
- * (the firmware does not report field edits; it holds the committed value until asked). */
-static void sync_fields(PmWidgetUi *w) {
+ * (the firmware does not report field edits; it holds the committed value until asked). A value
+ * that does not fit its buffer is refused whole, as typing past the end was before, rather than
+ * cut short (possibly inside a UTF-8 sequence): returns -1 and leaves every buffer unchanged. */
+static int sync_fields(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
-    for (size_t i = 0; i < n; i++) {
-        size_t cap;
-        char *field = pm_ui_field_at(u, i, &cap);
-        if (!field)
-            continue;
-        char text[2048];
-        if (bread_app_text_value(w->app, PM_ROOT, field_id(u, field), text, sizeof text) >= 0) {
-            size_t limit = cap ? cap - 1 : 0;
-            strncpy(field, text, limit);
-            field[limit] = 0;
+    for (int pass = 0; pass < 2; pass++) {    /* check every field first, then copy */
+        for (size_t i = 0; i < n; i++) {
+            size_t cap;
+            char *field = pm_ui_field_at(u, i, &cap);
+            if (!field || !cap)
+                continue;
+            char text[2048];
+            int length = bread_app_text_value(w->app, PM_ROOT, field_id(u, field), text, sizeof text);
+            if (length < 0)
+                continue;
+            if ((size_t)length >= cap || (size_t)length >= sizeof text)
+                return -1;
+            if (pass)
+                memcpy(field, text, (size_t)length + 1);
         }
     }
+    return 0;
 }
 
 /* A yes/no confirm (remove a repository, reboot) as the firmware's ask dialog: its last row is the
@@ -277,7 +284,12 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
             /* An inline text field edits in place, so the firmware never reports it activated; only
              * action rows arrive here (id == row index). On a text-field page, read the fields'
              * current values into the model buffers first so the action (search, save) sees them. */
-            sync_fields(w);
+            if (sync_fields(w) < 0) {
+                /* A message over the page, so the fields keep what was typed for the reader to
+                 * shorten; the action does not run. */
+                bread_app_message(w->app, PM_NOTE_SCREEN, "text too long", 0, 6);
+                return none;
+            }
             return (PmWidgetAction){ PMW_ACTIVATE, e->row };
         }
         if (e->kind == BREAD_EVENT_BACK)
