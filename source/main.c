@@ -154,9 +154,10 @@ static void poll_work(void) {
         }
     }
     int progress=pm_backend_progress(backend);
-    /* Sync the live log BEFORE poll: on completion poll replaces the streamed log with the worker's
-     * authoritative snapshot (same lines, different bytes), which would misalign install_view's offset
-     * and re-emit the last line's tail. The streamed log already holds every line by now. */
+    /* Sync the live log before polling. On completion poll replaces the streamed log with the
+     * worker's authoritative snapshot (same lines, different bytes), which would misalign
+     * install_view's offset and re-emit the last line's tail. The streamed log already holds every
+     * line by now. */
     if(pm_install_is_open(&install))
         pm_install_sync(&install,pm_backend_percent(backend),pm_backend_message(backend),pm_backend_log(backend),
                         pm_backend_log_written(backend));
@@ -187,10 +188,10 @@ static void poll_work(void) {
 }
 static void focus_changed(int focused, int root_current) {
     if(pm_install_is_open(&install))return;   /* the install widget screen owns focus */
-    /* Cancel a pending plan only when the app actually loses focus to ANOTHER app (!focused), not on
-     * an internal focus change -- rendering a page (e.g. the plan's CONFIRM) also bumps the focus
-     * epoch, and a child screen being current (root_current false) is not a loss of app focus.
-     * User navigation away from the plan is already cancelled in key(). */
+    /* Cancel a pending plan only when the app loses focus to another app (!focused), not on an
+     * internal focus change. Rendering a page (e.g. the plan's CONFIRM) also bumps the focus epoch,
+     * and a child screen being current (root_current false) is not a loss of app focus. User
+     * navigation away from the plan is already cancelled in key(). */
     if(!focused && (ui.page==PM_UI_CONFIRM || ui.page==PM_UI_REVIEW || ui.page==PM_UI_WAIT || ui.page==PM_UI_REBOOT_CONFIRM)) {
         pm_backend_cancel_plan(backend);key(PM_UI_BACK);
     }
@@ -266,8 +267,8 @@ int main(int argc,char **argv) {
                     if(pm_install_event(&install,&e))pm_ui_show_status(&ui);
                     continue;
                 }
-                PmWidgetAction a=pm_widget_event(&widgets,&e);           /* field dialogs handled inside */
-                if(a.kind==PMW_ACTIVATE){ui.row=a.row;key(PM_UI_ENTER);} /* apply like the surface dispatch did */
+                PmWidgetAction a=pm_widget_event(&widgets,&e);           /* reads text fields back on activation */
+                if(a.kind==PMW_ACTIVATE){ui.row=a.row;key(PM_UI_ENTER);} /* apply the activated row */
                 else if(a.kind==PMW_BACK)key(PM_UI_BACK);
             }
             poll_work();observe_focus();

@@ -161,8 +161,8 @@ static Row row_at(const PmUi *u,size_t row) {
         break;
     }
     case PM_UI_SEARCH:
-        /* One inline text-field row (the widget driver renders it as an edit field showing the
-         * query); its value lives in u->query. See pm_ui_field_at. */
+        /* One inline text-field row, which the widget driver renders as an edit field showing the
+         * query. Its value lives in u->query (see pm_ui_field_at). */
         ROW("search text",0,A_QUERY,0); ROW("search",0,A_SEARCH_GO,0); break;
     case PM_UI_PACKAGE: {
         const PmPackage *p=package(u);
@@ -399,8 +399,8 @@ static PmUiIntent request_plan(PmUi *u,PmAction action) {
     return action==PM_PLAN_INSTALL?PM_UI_PLAN_INSTALL:action==PM_PLAN_REMOVE?PM_UI_PLAN_REMOVE:action==PM_PLAN_UPDATE?PM_UI_PLAN_UPDATE:PM_UI_PLAN_ALL;
 }
 PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
-    /* The firmware navigates the widget list itself -- previous/next, first/last, panning -- and a
-     * text field is edited in a value dialog, so the driver only ever sends ENTER, BACK and HOME. */
+    /* The firmware navigates the widget list itself (previous/next, first/last, panning) and edits
+     * a text field in place, so the driver only ever sends ENTER, BACK and HOME. */
     if(u->page==PM_UI_CHECK) {
         if(!u->check_running||key==PM_UI_BACK){page(u,PM_UI_MENU,1);return PM_UI_NONE;}
         if(key==PM_UI_HOME){page(u,PM_UI_MENU,1);return PM_UI_INTENT_HOME;}
@@ -442,8 +442,8 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
     case A_REPO:u->repo_index=r.index;page(u,PM_UI_REPO,0);break;
     case A_ADD_REPO:if(!blocked(u)){u->name[0]=u->address[0]=u->error[0]=0;page(u,PM_UI_ADD_REPO,0);}break;
     case A_NAME:break;
-    case A_ADDRESS:   /* reached only on REPO: seed the field and open EDIT_ADDRESS (the SEARCH/
-                       * ADD_REPO/EDIT_ADDRESS field rows are edited in a value dialog by the driver) */
+    case A_ADDRESS:   /* reached only on REPO: seed the field and open EDIT_ADDRESS (the field rows
+                       * on SEARCH, ADD_REPO and EDIT_ADDRESS are edited in place by the driver) */
         if(u->data.busy)break;
         if(u->page==PM_UI_REPO) {const PmRepo *repo=&u->data.repos->items[u->repo_index];strcpy(u->address,repo->url);u->error[0]=0;page(u,PM_UI_EDIT_ADDRESS,0);}
         break;
@@ -461,10 +461,10 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
     }
     return PM_UI_NONE;
 }
-/* The full display text of ANY row (no panning, no edit-field override), with the per-row
- * substitutions the surface renderer applies: a detail body line, the updates-count header, and
- * the confirm transaction verb. The widget driver builds a page's rows from this.
- * Returns a pointer that may alias u->scratch, so a caller copies before the next call. */
+/* The full display text of any row (no panning, no edit-field override), with the per-row
+ * substitutions: a detail body line, the updates-count header, and the confirm transaction verb.
+ * The widget driver builds a page's rows from this. Returns a pointer that may alias u->scratch,
+ * so a caller copies before the next call. */
 const char *pm_ui_render_row(PmUi *u,size_t row,int *computer) {
     Row r=row_at(u,row);const char *text=r.text;
     if(r.action==A_DETAIL)text=detail_line(u,r.index);
@@ -482,13 +482,13 @@ const char *pm_ui_render_row(PmUi *u,size_t row,int *computer) {
     if(computer)*computer=r.computer;
     return text;
 }
-/* -- Widget-driver accessors (the surface renderer does not use these). -- */
+/* Widget-driver accessors. */
 /* The current page is a scrolling text body (a document), not a list of rows. */
 int pm_ui_text_page(const PmUi *u){return text_page(u->page);}
 /* That body as one string (DESCRIPTION/REVIEW/LOG); undefined on other pages. */
 const char *pm_ui_reading_body(const PmUi *u){return view_text(u);}
-/* If ROW is a text-entry field, its backing buffer and capacity (so the driver can open a value
- * dialog pre-filled with it and copy the answer back, bounded); else NULL. */
+/* If ROW is a text-entry field, its backing buffer and capacity (so the driver can show the buffer
+ * in an inline edit field and read the value back, bounded by the capacity); else NULL. */
 char *pm_ui_field_at(PmUi *u,size_t row,size_t *capacity) {
     /* Only the text-entry pages hold inline fields. On REPO the "address" row is A_ADDRESS too, but
      * there it navigates to EDIT_ADDRESS (seeding from the current URL), so it is not a field. */

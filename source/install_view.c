@@ -135,8 +135,8 @@ int pm_install_is_open(const PmInstall *v) {
 int pm_install_event(PmInstall *v, const BreadEvent *e) {
     if (!v->open || e->screen != v->screen)
         return 0;
-    /* Exit on the screen: the firmware closes it (auto-back), so just drop our
-     * state -- there is nothing left to pop. */
+    /* Exit on the screen: the firmware closes it (auto-back), so only our state is dropped.
+     * There is nothing left to pop. */
     if (e->kind == BREAD_EVENT_CLOSED || e->kind == BREAD_EVENT_BACK) {
         v->open = 0;
         return 1;

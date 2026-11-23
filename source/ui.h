@@ -47,9 +47,10 @@ void pm_ui_show_help(PmUi *ui);
 void pm_ui_show_status(PmUi *ui);
 PmUiIntent pm_ui_key(PmUi *ui, PmUiKey key);
 size_t pm_ui_rows(const PmUi *ui);
-/* Widget driver (see widget_ui.c): the full display text of ANY row with the surface
- * substitutions but no pan or edit-field override; whether the current page is a scrolling
- * text body (a document) and that body; and, if a row is a text-entry field, its buffer. */
+/* Widget driver accessors (see widget_ui.c). pm_ui_render_row gives the full display text of any
+ * row, with no pan or edit-field override. pm_ui_text_page says whether the current page is a
+ * scrolling text body (a document), and pm_ui_reading_body returns that body. pm_ui_field_at
+ * returns the buffer of a text-entry row. */
 const char *pm_ui_render_row(PmUi *ui, size_t row, int *computer);
 int pm_ui_text_page(const PmUi *ui);
 const char *pm_ui_reading_body(const PmUi *ui);

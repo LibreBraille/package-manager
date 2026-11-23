@@ -32,9 +32,10 @@ static uint64_t list_identity(PmUi *u) {
 #define MIX(value) do { uint64_t x = (uint64_t)(value); \
         for (int i = 0; i < 8; i++) { h ^= (unsigned char)x; h *= 1099511628211ULL; x >>= 8; } } while (0)
     MIX(u->page);
-    /* A text-field page owns its widgets' live values; a rebuild would reset them and discard typing
-     * in progress. Its rows depend only on the page and the (save) error, so ignore everything else
-     * -- in particular a background catalog refresh must not rebuild the page under the user. */
+    /* A text-field page owns its widgets' live values, and a rebuild would reset them and discard
+     * typing in progress. Its rows depend only on the page and the (save) error, so everything else
+     * is ignored. In particular, a background catalog refresh must not rebuild the page under the
+     * user. */
     if (u->page == PM_UI_SEARCH || u->page == PM_UI_ADD_REPO || u->page == PM_UI_EDIT_ADDRESS) {
         for (const unsigned char *p = (const unsigned char *)u->error; *p; p++) MIX(*p);
         return h;
@@ -75,9 +76,6 @@ static uint64_t list_identity(PmUi *u) {
     return h;
 }
 
-/* Build (replace) the root list from the current page's rows. Each row's full text comes from
- * pm_ui_render_row, which may alias ui->scratch, so every label is copied before the next call;
- * brt_set_rows copies them into the firmware, so the copies are freed straight after. */
 /* Whether the page has any inline text-field rows. */
 static int has_fields(PmUi *u, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -109,6 +107,9 @@ static void build_fields(PmWidgetUi *w, size_t n) {
     bread_app_cursor(w->app, PM_ROOT, u->row < n ? u->row : 0);
 }
 
+/* Build (replace) the root list from the current page's rows. Each row's full text comes from
+ * pm_ui_render_row, which may alias ui->scratch, so every label is copied before the next call.
+ * brt_set_rows copies the labels into the firmware, so the copies are freed straight after. */
 static void build_list(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
@@ -148,8 +149,8 @@ static uint32_t field_id(const PmUi *u, const char *buffer) {
 /* Read each inline field's current value from the firmware back into its model buffer. Called when
  * an action row on a text-field page is activated, so search / save see the text that was typed
  * (the firmware does not report field edits; it holds the committed value until asked). A value
- * that does not fit its buffer is refused whole, as typing past the end was before, rather than
- * cut short (possibly inside a UTF-8 sequence): returns -1 and leaves every buffer unchanged. */
+ * that does not fit its buffer is refused whole rather than cut short, possibly inside a UTF-8
+ * sequence. In that case this returns -1 and leaves every buffer unchanged. */
 static int sync_fields(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
@@ -233,9 +234,9 @@ int pm_widget_render(PmWidgetUi *w) {
             ok = bread_app_wait(w->app, PM_WAIT_SCREEN, w->wait_msg, 0) == 0;
         }
         if (!ok) {
-            /* The root list still shows the page before this one, but the model has moved on, so its
-             * rows would dispatch this page's actions. Say so once and have the caller step back to
-             * the page those rows belong to, instead of retrying every tick. */
+            /* The root list still shows the previous page, but the model has moved on, so its rows
+             * would dispatch this page's actions. Say so once and have the caller step back to the
+             * page those rows belong to, instead of retrying every tick. */
             fprintf(stderr, "Package Manager: screen unavailable: %s\n", bread_app_error());
             bread_app_toast(w->app, "screen unavailable", 6, 0);
             return -1;
@@ -276,17 +277,17 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
     }
 
     if (e->screen == PM_ROOT) {
-        /* A row means what the root list showed: if the model has moved to another page since the
-         * list was built (an overlay that is not up yet or failed), its rows are not this page's. */
+        /* A row means what the root list showed. If the model has moved to another page since the
+         * list was built (an overlay that is not up yet, or failed), its rows are not this page's. */
         if (e->kind == BREAD_EVENT_ACTIVATED && w->list_page != u->page)
             return none;
         if (e->kind == BREAD_EVENT_ACTIVATED) {
-            /* An inline text field edits in place, so the firmware never reports it activated; only
-             * action rows arrive here (id == row index). On a text-field page, read the fields'
+            /* An inline text field edits in place, so the firmware never reports it activated and
+             * only action rows arrive here (id == row index). On a text-field page, read the fields'
              * current values into the model buffers first so the action (search, save) sees them. */
             if (sync_fields(w) < 0) {
-                /* A message over the page, so the fields keep what was typed for the reader to
-                 * shorten; the action does not run. */
+                /* Show a message over the page. The fields keep what was typed so the reader can
+                 * shorten it, and the action does not run. */
                 bread_app_message(w->app, PM_NOTE_SCREEN, "text too long", 0, 6);
                 return none;
             }

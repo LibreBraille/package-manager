@@ -4,16 +4,15 @@
 #include "ui.h"
 #include <stdint.h>
 
-/* Drives the Package Manager with runtime widgets instead of the braille surface. The app runs as
- * a widget-root app: the root list (screen 0) holds the current page's rows; over it the driver
- * pushes one overlay when the page calls for it -- a document for a reading page (long description,
- * plan, log), an ask dialog for a yes/no confirm (remove a repository, reboot), a wait screen while
- * the backend plans or refreshes. A text field (search text, a repository name or address) is an
- * inline edit-field widget in the list itself, not a separate screen; its value is read back from
- * the firmware when the page's action row (search, save) is activated. ui.c's page/row model is
- * reused unchanged: the driver builds each page from pm_ui_rows/pm_ui_render_row and reports
- * activations and Back so the caller applies them with pm_ui_key, exactly as the surface dispatch()
- * did. The install progress/log screen (install_view) is a separate pushed screen. */
+/* Drives the Package Manager with runtime widgets. The app runs as a widget-root app. The root
+ * list (screen 0) holds the current page's rows, and the driver pushes at most one overlay over it
+ * when the page calls for one: a document for a reading page (long description, plan, log), an ask
+ * dialog for a yes/no confirm (remove a repository, reboot), or a wait screen while the backend
+ * plans or refreshes. A text field (search text, a repository name or address) is an inline
+ * edit-field widget in the list itself, and its value is read back from the firmware when the
+ * page's action row (search, save) is activated. The driver builds each page from ui.c's page/row
+ * model (pm_ui_rows, pm_ui_render_row) and reports activations and Back, which the caller applies
+ * with pm_ui_key. The install progress/log screen (install_view) is a separate pushed screen. */
 
 #define PMW_NO_PAGE ((uint32_t)-1)
 
@@ -40,8 +39,8 @@ int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui);
 int pm_widget_render(PmWidgetUi *w);
 /* Interpret one drained SDK event. An ask dialog's answer maps to its confirm or cancel row. A row
  * activation returns {PMW_ACTIVATE,row}; when that row is an action on a text-field page, the inline
- * fields' current values are first read back into the model buffers so the action sees them. Exit /
- * document / wait close returns {PMW_BACK}, which the caller applies with pm_ui_key then calls
- * pm_widget_render. */
+ * fields' current values are first read back into the model buffers so the action sees them. Exit,
+ * or closing a document or wait screen, returns {PMW_BACK}. The caller applies it with pm_ui_key,
+ * then calls pm_widget_render. */
 PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e);
 #endif
