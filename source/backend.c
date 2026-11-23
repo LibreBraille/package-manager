@@ -534,7 +534,7 @@ static int load_catalog(PmBackend *b) {
         } else package_free(p);
     }
     c.count=kept;
-    qsort(c.items,c.count,sizeof(*c.items),name_compare);
+    if(c.count)qsort(c.items,c.count,sizeof(*c.items),name_compare);
     if(fingerprint(b,&after)<0||before!=after) {
         addlog(b,"Package metadata changed while reading. Reload before preparing a plan.\n");
         catalog_free(&c);return -1;
@@ -888,9 +888,11 @@ int pm_backend_progress(PmBackend *b) {
                 tail+=combined.n-LIVE_LOG_LIMIT;
                 /* The retained tail starts at a line, or, with no line break in it, on a complete
                  * UTF-8 sequence. */
-                const char *line=tail[-1]=='\n'?tail:strchr(tail,'\n');
-                if(line)tail=line==tail?tail:line+1;
-                else while((*tail&0xc0)==0x80)tail++;
+                if(tail[-1]!='\n') {
+                    const char *line=strchr(tail,'\n');
+                    if(line)tail=line+1;
+                    else while((*tail&0xc0)==0x80)tail++;
+                }
             }
             replace(&b->log,tail);
             b->log_base+=(size_t)(tail-start);
