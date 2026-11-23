@@ -27,7 +27,7 @@ static uint32_t overlay_screen(int kind) {
 /* Hash of the model state that determines the root list's rows, so the list is rebuilt only when
  * its content actually changes (a rebuild re-announces the focused row). ui->row is excluded: the
  * firmware owns the cursor within a shown list. */
-static uint64_t list_identity(const PmUi *u) {
+static uint64_t list_identity(PmUi *u) {
     uint64_t h = 1469598103934665603ULL;
 #define MIX(value) do { uint64_t x = (uint64_t)(value); \
         for (int i = 0; i < 8; i++) { h ^= (unsigned char)x; h *= 1099511628211ULL; x >>= 8; } } while (0)
@@ -51,6 +51,26 @@ static uint64_t list_identity(const PmUi *u) {
     MIX(u->data.reboot_pending);
     for (const unsigned char *p = (const unsigned char *)u->package_name; *p; p++) MIX(*p);
     for (const unsigned char *p = (const unsigned char *)u->error; *p; p++) MIX(*p);
+    /* The pages whose rows show the backend's busy state, stage message or log (the menu's
+     * working/status row, the status page and its log lines, a finished check's result) are
+     * hashed by what they display, so a change there always rebuilds. The status page's log
+     * lines (its last detail_rows rows) can be many and this runs every tick, so they count by
+     * their number, the log they come from (each backend update is a new string) and the last
+     * line, rather than line by line. */
+    if (u->page == PM_UI_MENU || u->page == PM_UI_STATUS || u->page == PM_UI_CHECK) {
+        size_t n = pm_ui_rows(u), details = u->page == PM_UI_STATUS ? u->detail_rows : 0;
+        MIX(n);
+        MIX(details);
+        MIX((uintptr_t)(details ? u->detail_text : NULL));
+        for (size_t i = 0; i < n; i++) {
+            if (i >= n - details && i + 1 < n)
+                continue;
+            int computer;
+            const char *text = pm_ui_render_row(u, i, &computer);
+            for (const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++) MIX(*p);
+            MIX(0);
+        }
+    }
 #undef MIX
     return h;
 }
