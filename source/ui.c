@@ -54,11 +54,6 @@ static int segmented(const PmUi *u) { return u->page==PM_UI_DESCRIPTION||u->text
 static int long_description(const char *s) {
     s=safe(s);for(size_t i=0;i<=32768;i++)if(!s[i])return 0;return 1;
 }
-static size_t text_boundary(const char *text,size_t index,size_t length) {
-    if(index>=length)return length;
-    for(unsigned i=0;i<3&&index&&((unsigned char)text[index]&0xc0)==0x80;i++)index--;
-    return index;
-}
 typedef struct {size_t start,end;} DetailSpan;
 static int detail_separator(unsigned char c,int split) {return c=='\n'||c=='\r'||(split&&c==';');}
 static int detail_span(const char *text,size_t offset,int split,DetailSpan *span) {
@@ -166,7 +161,9 @@ static Row row_at(const PmUi *u,size_t row) {
         break;
     }
     case PM_UI_SEARCH:
-        ROW("search text",0,A_QUERY,0); ROW(*u->query?u->query:"enter search text",1,A_QUERY,0); ROW("search",0,A_SEARCH_GO,0); break;
+        /* One inline text-field row (the widget driver renders it as an edit field showing the
+         * query); its value lives in u->query. See pm_ui_field_at. */
+        ROW("search text",0,A_QUERY,0); ROW("search",0,A_SEARCH_GO,0); break;
     case PM_UI_PACKAGE: {
         const PmPackage *p=package(u);
         if(!p) { ROW("package unavailable",0,A_NONE,0); break; }
@@ -197,11 +194,11 @@ static Row row_at(const PmUi *u,size_t row) {
         break;
     }
     case PM_UI_ADD_REPO:
-        ROW("name",0,A_NAME,0); ROW(*u->name?u->name:"enter name",1,A_NAME,0);
-        ROW("address",0,A_ADDRESS,0); ROW(*u->address?u->address:"enter address",1,A_ADDRESS,0);
+        /* Inline text-field rows (name, address); their values live in u->name / u->address. */
+        ROW("name",0,A_NAME,0); ROW("address",0,A_ADDRESS,0);
         ROW("save repository",0,A_SAVE_REPO,0); if(*u->error) ROW(u->error,0,A_NONE,0); break;
     case PM_UI_EDIT_ADDRESS:
-        ROW("address",0,A_ADDRESS,0); ROW(*u->address?u->address:"enter address",1,A_ADDRESS,0);
+        ROW("address",0,A_ADDRESS,0);
         ROW("save address",0,A_SAVE_ADDRESS,0); if(*u->error) ROW(u->error,0,A_NONE,0); break;
     case PM_UI_REMOVE_REPO:
         ROW("cancel",0,A_CANCEL,0);
@@ -232,8 +229,8 @@ static Row row_at(const PmUi *u,size_t row) {
     case PM_UI_REBOOT_MENU: ROW("later",0,A_CANCEL,0); ROW("reboot now",0,A_REBOOT_CONFIRM,0); break;
     case PM_UI_REBOOT_CONFIRM: ROW("cancel",0,A_CANCEL,0); ROW("reboot now",0,A_REBOOT_NOW,0); break;
     case PM_UI_HELP:
-        ROW("navigation",0,A_NONE,0); ROW("up and down select a row or read more text in long descriptions, plans and details. enter or routing opens a row. the center selects on ereader and opens home on other models. left and right pan. space+e returns, or exits at the main menu. space+h opens home; ereader also uses space+m.",0,A_NONE,0);
-        ROW("searching",0,A_NONE,0); ROW("enter search text, type a query, then choose search. names and descriptions are matched without case sensitivity. in package lists, type a name prefix to jump. pause briefly to start a new prefix.",0,A_NONE,0);
+        ROW("navigation",0,A_NONE,0); ROW("lists use the device's usual keys: move between rows, type a letter to jump to a row starting with it, and press enter to open a row. space+e goes back one level, or leaves at the main menu. long descriptions, full plans and logs open as documents; space+e closes them.",0,A_NONE,0);
+        ROW("searching",0,A_NONE,0); ROW("on search text, press enter, type a query and press enter again to keep it, then choose search. names and descriptions are matched without case sensitivity.",0,A_NONE,0);
         ROW("package changes",0,A_NONE,0); ROW("review the complete plan before install now, remove now or update now. cancel is selected first. a running change continues after back or home. reboot requirements may be unspecified.",0,A_NONE,0);
         ROW("repositories",0,A_NONE,0); ROW("add an opkg repository name and address. removing a repository leaves installed packages installed. managed bread addresses use the target selector.",0,A_NONE,0);
         ROW("advanced",0,A_NONE,0); ROW("lists show openbread packages for this unit. advanced, at the bottom of the main menu, has other packages. enable it to list individual packages from other repositories. check for updates opens results with install updates when updates are available, including dependencies. not for this unit marks an installed openbread package that no longer matches after a firmware change.",0,A_NONE,0); break;
@@ -252,11 +249,11 @@ size_t pm_ui_rows(const PmUi *u) {
         n=match_count(u);return 1+(upgrade_count(u)?1:0)+(u->data.catalog&&u->data.catalog->stale?1:0)+(n?n:upgrade_count(u)?1:0);
     case PM_UI_PACKAGE: { const PmPackage *p=package(u); return p?12+(*safe(p->installed)?(p->upgradable?2:1):p->available?1:0)+(p->reboot?1:0)+(p->mismatch?1:0):1; }
     case PM_UI_ADVANCED:return 2;
-    case PM_UI_SEARCH:return 3;
+    case PM_UI_SEARCH:return 2;
     case PM_UI_REPOS:return (u->data.repos?u->data.repos->count:0)+1;
     case PM_UI_REPO:return u->data.repos&&u->repo_index<u->data.repos->count?6:1;
-    case PM_UI_ADD_REPO:return 5+(*u->error?1:0);
-    case PM_UI_EDIT_ADDRESS:return 3+(*u->error?1:0);
+    case PM_UI_ADD_REPO:return 3+(*u->error?1:0);
+    case PM_UI_EDIT_ADDRESS:return 2+(*u->error?1:0);
     case PM_UI_REMOVE_REPO:return 3+(u->data.repos&&u->repo_index<u->data.repos->count?2:0);
     case PM_UI_WAIT:return 3;
     case PM_UI_CHECK:return 1;
@@ -270,16 +267,16 @@ size_t pm_ui_rows(const PmUi *u) {
     return 1;
 }
 static void remember_focus(PmUi *u);
-static void page(PmUi *u,PmUiPage p,size_t row) { u->prefix_length=0;u->page=p; u->row=row; u->pan=0;u->extent=0;u->editing=0; if(text_page(p))u->text_length=strlen(view_text(u));details_sync(u);size_t n=pm_ui_rows(u); if(u->row>=n)u->row=n?n-1:0;if(p==PM_UI_MENU)remember_focus(u); }
-void pm_ui_init(PmUi *u,size_t width,const PmUiData *data) {
-    memset(u,0,sizeof *u); u->width=width==40?40:20; if(data)u->data=*data; page(u,PM_UI_MENU,0);
+static void page(PmUi *u,PmUiPage p,size_t row) { u->page=p; u->row=row; if(text_page(p))u->text_length=strlen(view_text(u));details_sync(u);size_t n=pm_ui_rows(u); if(u->row>=n)u->row=n?n-1:0;if(p==PM_UI_MENU)remember_focus(u); }
+void pm_ui_init(PmUi *u,const PmUiData *data) {
+    memset(u,0,sizeof *u); if(data)u->data=*data; page(u,PM_UI_MENU,0);
 }
 void pm_ui_check_complete(PmUi *u,int success) {
     if(!u->check_running)return;
     u->check_running=0;u->check_result=success?1:-1;u->check_updates=upgrade_count(u);
     if(u->page==PM_UI_CHECK){
         if(success&&u->check_updates)page(u,PM_UI_UPDATES,0);
-        else {u->row=0;u->pan=0;u->extent=0;}
+        else {u->row=0;}
     }
 }
 static int plan_matches(const PmUi *u) {
@@ -333,10 +330,8 @@ void pm_ui_show_status(PmUi *u) {
     page(u,PM_UI_STATUS,0);
 }
 void pm_ui_show_help(PmUi *u){u->help_parent=u->page;u->help_row=u->row;page(u,PM_UI_HELP,0);}
-void pm_ui_edge(PmUi *u,int last) {
-    if(u->editing)return;
-    u->prefix_length=0;
-    size_t count=pm_ui_rows(u);u->row=last&&count?count-1:0;u->pan=0;u->extent=0;
+static void pm_ui_edge(PmUi *u,int last) {
+    size_t count=pm_ui_rows(u);u->row=last&&count?count-1:0;
     remember_focus(u);
 }
 void pm_ui_sync(PmUi *u,const PmUiData *data) {
@@ -360,12 +355,11 @@ void pm_ui_sync(PmUi *u,const PmUiData *data) {
     }
     restore_focus(u);
     details_sync(u);
-    if(completed&&u->page==PM_UI_STATUS){u->row=0;u->pan=0;u->extent=0;}
-    size_t n=pm_ui_rows(u); if(u->row>=n){u->row=n?n-1:0;u->pan=0;}
+    if(completed&&u->page==PM_UI_STATUS)u->row=0;
+    size_t n=pm_ui_rows(u); if(u->row>=n)u->row=n?n-1:0;
     if(u->page==PM_UI_MENU)remember_focus(u);
 }
 static void back(PmUi *u) {
-    if(u->editing){u->editing=0;u->pan=0;return;}
     switch(u->page) {
     case PM_UI_PACKAGE: page(u,u->parent,u->parent_row);restore_focus(u);break;
     case PM_UI_DESCRIPTION:page(u,PM_UI_PACKAGE,1);break;
@@ -405,12 +399,11 @@ static PmUiIntent request_plan(PmUi *u,PmAction action) {
     return action==PM_PLAN_INSTALL?PM_UI_PLAN_INSTALL:action==PM_PLAN_REMOVE?PM_UI_PLAN_REMOVE:action==PM_PLAN_UPDATE?PM_UI_PLAN_UPDATE:PM_UI_PLAN_ALL;
 }
 PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
-    u->prefix_length=0;
+    /* The firmware navigates the widget list itself -- previous/next, first/last, panning -- and a
+     * text field is edited in a value dialog, so the driver only ever sends ENTER, BACK and HOME. */
     if(u->page==PM_UI_CHECK) {
         if(!u->check_running||key==PM_UI_BACK){page(u,PM_UI_MENU,1);return PM_UI_NONE;}
         if(key==PM_UI_HOME){page(u,PM_UI_MENU,1);return PM_UI_INTENT_HOME;}
-        if(key==PM_UI_LEFT)u->pan=u->pan>u->width?u->pan-u->width:0;
-        if(key==PM_UI_RIGHT && (!u->extent||u->pan+u->width<u->extent))u->pan+=u->width;
         return PM_UI_NONE;
     }
     if(key==PM_UI_HOME) { u->awaiting_plan=0; page(u,PM_UI_MENU,0); return PM_UI_INTENT_HOME; }
@@ -418,16 +411,7 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
         if(u->page==PM_UI_MENU){u->awaiting_plan=0;page(u,PM_UI_MENU,0);return PM_UI_INTENT_HOME;}
         back(u);return PM_UI_NONE;
     }
-    if(key==PM_UI_LEFT) {u->pan=u->pan>u->width?u->pan-u->width:0;return PM_UI_NONE;}
-    if(key==PM_UI_RIGHT) { if(!u->extent||u->pan+u->width<u->extent)u->pan+=u->width;return PM_UI_NONE; }
-    if(key==PM_UI_PREVIOUS||key==PM_UI_NEXT) {
-        if(u->editing)return PM_UI_NONE;
-        size_t n=pm_ui_rows(u);u->row=key==PM_UI_NEXT?(u->row+1)%n:(u->row?u->row-1:n-1);u->pan=0;u->extent=0;
-        remember_focus(u);
-        return PM_UI_NONE;
-    }
     if(key!=PM_UI_ENTER)return PM_UI_NONE;
-    if(u->editing) {u->editing=0;u->pan=0;return PM_UI_NONE;}
     Row r=row_at(u,u->row);
     switch(r.action) {
     case A_BROWSE:page(u,PM_UI_BROWSE,u->list_rows[0]);remember_focus(u);break;
@@ -446,7 +430,7 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
         remember_focus(u);strcpy(u->package_name,safe(p->name));u->parent=u->page;u->parent_row=u->row;page(u,PM_UI_PACKAGE,0);break;
     }
     case A_DESCRIPTION:page(u,PM_UI_DESCRIPTION,0);break;
-    case A_QUERY:u->editing=1;u->pan=0;break;
+    case A_QUERY:break;
     case A_SEARCH_GO:strcpy(u->submitted_query,u->query);u->search_submitted=1;u->list_rows[2]=0;page(u,PM_UI_RESULTS,0);break;
     case A_INSTALL:return request_plan(u,PM_PLAN_INSTALL);
     case A_REMOVE:return request_plan(u,PM_PLAN_REMOVE);
@@ -457,11 +441,12 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
         if(!u->submitted&&!u->data.busy&&plan_matches(u)&&u->reviewed_fingerprint==fingerprint(u->data.plan)) {u->submitted=1;pm_ui_show_status(u);return PM_UI_APPLY;}break;
     case A_REPO:u->repo_index=r.index;page(u,PM_UI_REPO,0);break;
     case A_ADD_REPO:if(!blocked(u)){u->name[0]=u->address[0]=u->error[0]=0;page(u,PM_UI_ADD_REPO,0);}break;
-    case A_NAME:if(!u->data.busy)u->editing=1;break;
-    case A_ADDRESS:
+    case A_NAME:break;
+    case A_ADDRESS:   /* reached only on REPO: seed the field and open EDIT_ADDRESS (the SEARCH/
+                       * ADD_REPO/EDIT_ADDRESS field rows are edited in a value dialog by the driver) */
         if(u->data.busy)break;
         if(u->page==PM_UI_REPO) {const PmRepo *repo=&u->data.repos->items[u->repo_index];strcpy(u->address,repo->url);u->error[0]=0;page(u,PM_UI_EDIT_ADDRESS,0);}
-        u->editing=1;break;
+        break;
     case A_SAVE_REPO:case A_SAVE_ADDRESS:
         if(blocked(u))break;
         if(!*u->address||(r.action==A_SAVE_REPO&&!*u->name)){snprintf(u->error,sizeof u->error,"name/address needed");break;}
@@ -476,60 +461,17 @@ PmUiIntent pm_ui_key(PmUi *u,PmUiKey key) {
     }
     return PM_UI_NONE;
 }
-static char *field(PmUi *u,size_t *capacity) {
-    Row r=row_at(u,u->row);
-    if(r.action==A_QUERY){*capacity=sizeof u->query;return u->query;}
-    if(r.action==A_NAME){*capacity=sizeof u->name;return u->name;}
-    if(r.action==A_ADDRESS){*capacity=sizeof u->address;return u->address;}
-    return NULL;
-}
-static int select_prefix(PmUi *u,unsigned int cp,unsigned long long now_ms) {
-    if(!u->prefix_length||now_ms<u->prefix_time_ms||now_ms-u->prefix_time_ms>1000)
-        u->prefix_length=0;
-    u->prefix_time_ms=now_ms;
-    if(u->prefix_length>=sizeof u->prefix/sizeof u->prefix[0])return 0;
-    u->prefix[u->prefix_length++]=fold(cp);
-    const PmCatalog *catalog=u->data.catalog;
-    size_t row=(catalog&&catalog->stale?1:0)+(u->page==PM_UI_UPDATES?1+(upgrade_count(u)?1:0):0);
-    if(catalog)for(size_t i=0;i<catalog->count;i++)if(matches(u,&catalog->items[i])) {
-        const unsigned char *name=(const unsigned char *)safe(catalog->items[i].name);
-        unsigned int matched=0;
-        while(matched<u->prefix_length&&*name&&fold(decode(&name))==u->prefix[matched])matched++;
-        if(matched==u->prefix_length){u->row=row;u->pan=0;u->extent=0;remember_focus(u);return 1;}
-        row++;
-    }
-    return 0;
-}
-int pm_ui_character_at(PmUi *u,unsigned int cp,unsigned long long now_ms) {
-    size_t cap=0;char *s;unsigned char bytes[4];size_t n;
-    if(cp<32||cp==127||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return 0;
-    if(!u->editing&&(u->page==PM_UI_BROWSE||u->page==PM_UI_INSTALLED||u->page==PM_UI_RESULTS||u->page==PM_UI_UPDATES))
-        return select_prefix(u,cp,now_ms);
-    if(!u->editing||u->data.busy)return 0;
-    s=field(u,&cap);if(!s)return 0;
-    if(cp<0x80){bytes[0]=(unsigned char)cp;n=1;}
-    else if(cp<0x800){bytes[0]=(unsigned char)(0xc0|(cp>>6));bytes[1]=(unsigned char)(0x80|(cp&63));n=2;}
-    else if(cp<0x10000){bytes[0]=(unsigned char)(0xe0|(cp>>12));bytes[1]=(unsigned char)(0x80|((cp>>6)&63));bytes[2]=(unsigned char)(0x80|(cp&63));n=3;}
-    else {bytes[0]=(unsigned char)(0xf0|(cp>>18));bytes[1]=(unsigned char)(0x80|((cp>>12)&63));bytes[2]=(unsigned char)(0x80|((cp>>6)&63));bytes[3]=(unsigned char)(0x80|(cp&63));n=4;}
-    size_t used=strlen(s);if(used+n>=cap){snprintf(u->error,sizeof u->error,"text too long");return 0;}memcpy(s+used,bytes,n);s[used+n]=0;u->pan=0;u->extent=0;return 1;
-}
-int pm_ui_character(PmUi *u,unsigned int cp) {return pm_ui_character_at(u,cp,u->prefix_time_ms);}
-void pm_ui_backspace(PmUi *u) {
-    size_t cap=0;char *s;if(!u->editing||u->data.busy)return;s=field(u,&cap);if(!s)return;
-    size_t n=strlen(s);if(!n)return;do{n--;}while(n&&((unsigned char)s[n]&0xc0)==0x80);s[n]=0;u->pan=0;u->extent=0;
-}
-const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
-    Row r=row_at(u,u->row);const char *text=r.text;
+/* The full display text of ANY row (no panning, no edit-field override), with the per-row
+ * substitutions the surface renderer applies: a detail body line, the updates-count header, and
+ * the confirm transaction verb. The widget driver builds a page's rows from this.
+ * Returns a pointer that may alias u->scratch, so a caller copies before the next call. */
+const char *pm_ui_render_row(PmUi *u,size_t row,int *computer) {
+    Row r=row_at(u,row);const char *text=r.text;
     if(r.action==A_DETAIL)text=detail_line(u,r.index);
-    if(u->page==PM_UI_UPDATES&&u->row==0&&upgrade_count(u)){
+    if(u->page==PM_UI_UPDATES&&row==0&&upgrade_count(u)){
         snprintf(u->scratch,sizeof u->scratch,"updates: %zu",upgrade_count(u));text=u->scratch;
     }
-    if(text_page(u->page)&&segmented(u)) {
-        size_t start=text_boundary(text,u->row*TEXT_SEGMENT,u->text_length);
-        size_t end=text_boundary(text,(u->row+1)*TEXT_SEGMENT,u->text_length);
-        size_t length=end-start;memcpy(u->scratch,text+start,length);u->scratch[length]=0;text=u->scratch;
-    }
-    if(u->page==PM_UI_CONFIRM&&u->row==1){
+    if(u->page==PM_UI_CONFIRM&&row==1){
         if(u->requested_action==PM_PLAN_ALL)text="all installed packages";
         else {
             const char *verb=u->requested_action==PM_PLAN_INSTALL?"install":u->requested_action==PM_PLAN_REMOVE?"remove":"update";
@@ -537,11 +479,24 @@ const char *pm_ui_line(PmUi *u,int *computer,int *routable) {
             text=n>=0&&(size_t)n<sizeof u->scratch?u->scratch:u->data.plan?safe(u->data.plan->text):"plan unavailable";
         }
     }
-    if(u->editing){size_t cap;const char *s=field(u,&cap);text=s&&*s?s:"enter text";r.computer=1;}
     if(computer)*computer=r.computer;
-    /* Occupied informational rows still accept routing, with no side effect. */
-    if(routable)*routable=*text!=0;
     return text;
 }
-void pm_ui_set_extent(PmUi *u,size_t cells) {u->extent=cells; if(!cells||cells<=u->width)u->pan=0;else if(u->pan>=cells)u->pan=((cells-1)/u->width)*u->width;}
+/* -- Widget-driver accessors (the surface renderer does not use these). -- */
+/* The current page is a scrolling text body (a document), not a list of rows. */
+int pm_ui_text_page(const PmUi *u){return text_page(u->page);}
+/* That body as one string (DESCRIPTION/REVIEW/LOG); undefined on other pages. */
+const char *pm_ui_reading_body(const PmUi *u){return view_text(u);}
+/* If ROW is a text-entry field, its backing buffer and capacity (so the driver can open a value
+ * dialog pre-filled with it and copy the answer back, bounded); else NULL. */
+char *pm_ui_field_at(PmUi *u,size_t row,size_t *capacity) {
+    /* Only the text-entry pages hold inline fields. On REPO the "address" row is A_ADDRESS too, but
+     * there it navigates to EDIT_ADDRESS (seeding from the current URL), so it is not a field. */
+    if(u->page!=PM_UI_SEARCH&&u->page!=PM_UI_ADD_REPO&&u->page!=PM_UI_EDIT_ADDRESS)return NULL;
+    Action a=row_at(u,row).action;
+    if(a==A_QUERY){*capacity=sizeof u->query;return u->query;}
+    if(a==A_NAME){*capacity=sizeof u->name;return u->name;}
+    if(a==A_ADDRESS){*capacity=sizeof u->address;return u->address;}
+    return NULL;
+}
 const char *pm_ui_package(const PmUi *u){return u->package_name;}

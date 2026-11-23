@@ -6,7 +6,7 @@ import io
 import tarfile
 
 BASE = Path(__file__).resolve().parent
-VERSION = '0.3-1'
+VERSION = '0.3-2'
 EXEC = '/opt/bin/bread-app-run /opt/lib/package-manager/package-manager --daemon'
 INIT = b'''#!/bin/sh
 # Entware boot hook. Offline package roots never execute this hook.
@@ -124,7 +124,7 @@ Section: admin
 Reboot-Required: yes
 Priority: optional
 Maintainer: Braille unlocker contributors
-Depends: bread-feeds, bread-app-runtime (>= 0.2-3), bread-menuext (>= 0.2-1)
+Depends: bread-feeds, bread-app-runtime (>= 0.3-1), bread-menuext (>= 0.2-1)
 Description: Native braille package browser for commercial Braille Reader 2.6 and NLS eReader 3.0.1/3.1.0.
 Installed-Size: {sum(len(data) for data, _ in files.values())}
 '''.encode()
