@@ -286,6 +286,7 @@ int main(int argc,char **argv) {
     }
     poll_work();
     pm_install_close(&install);
+    pm_widget_close(&widgets);
     close_native();
     pm_backend_close(backend);pm_repos_free(&repos);
     if(instance>=0)close(instance);

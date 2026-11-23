@@ -35,6 +35,8 @@ typedef struct {
 
 /* Build the root list for the current page. Returns 0, or -1 with bread_app_error() set. */
 int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui);
+/* Free the driver's copy of the root list (the widgets themselves go with the app). */
+void pm_widget_close(PmWidgetUi *w);
 /* Reconcile the widget tree with ui->page and its rows (after navigation or a backend update):
  * build the root list for a new page, or update the changed rows of the same page in place (the
  * reader stays on their row), and push/pop/update the document, ask dialog or

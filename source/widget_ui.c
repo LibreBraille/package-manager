@@ -162,11 +162,53 @@ static void build_list(PmWidgetUi *w) {
         set_rows(w, labels, n, 1);
 }
 
-/* The same page with new content: relabel, insert and remove only the rows that changed, so the
- * firmware keeps the reader on their row and does not read the list again. Rows between the
- * unchanged first and last ones are relabelled in place, then the difference in count is inserted
- * or removed there. Many changes (a refreshed package list) replace the rows instead, which keeps
- * the cursor's index. */
+/* The shortest edit turning OLD (A rows) into NEW (N rows) as a string of 'M' (keep), 'D' (delete
+ * an old row) and 'I' (insert a new row), or NULL if it needs more than MAX deletes and inserts (or
+ * memory). Myers' greedy algorithm, which keeps the D-th frontier of each step for the way back. */
+static char *edit_script(char **old, size_t a, char **now, size_t n, int max, size_t *length) {
+    size_t width = 2 * (size_t)max + 3;
+    long *v = calloc(width, sizeof *v), *trace = malloc((size_t)(max + 1) * width * sizeof *trace);
+    char *ops = malloc(a + n + 1);
+    int found = -1;
+    if (!v || !trace || !ops) goto done;
+    for (int d = 0; d <= max && found < 0; d++) {
+        for (int k = -d; k <= d; k += 2) {
+            long *at = v + max + 1 + k;
+            long x = k == -d || (k != d && at[-1] < at[1]) ? at[1] : at[-1] + 1, y = x - k;
+            while ((size_t)x < a && (size_t)y < n && !strcmp(old[x], now[y])) x++, y++;
+            *at = x;
+            if ((size_t)x >= a && (size_t)y >= n) { found = d; break; }
+        }
+        memcpy(trace + (size_t)d * width, v, width * sizeof *v);
+    }
+    if (found >= 0) {
+        size_t count = 0;
+        long x = (long)a, y = (long)n;
+        for (int d = found; d > 0; d--) {
+            long *prev = trace + (size_t)(d - 1) * width + max + 1;
+            long k = x - y;
+            long pk = k == -d || (k != d && prev[k - 1] < prev[k + 1]) ? k + 1 : k - 1;
+            long px = prev[pk], py = px - pk;
+            while (x > px && y > py) { ops[count++] = 'M'; x--; y--; }
+            ops[count++] = x == px ? 'I' : 'D';
+            x = px; y = py;
+        }
+        while (x > 0 && y > 0) { ops[count++] = 'M'; x--; y--; }
+        for (size_t i = 0; i < count / 2; i++) { char c = ops[i]; ops[i] = ops[count - 1 - i]; ops[count - 1 - i] = c; }
+        *length = count;
+    }
+done:
+    free(v); free(trace);
+    if (found < 0) { free(ops); ops = NULL; }
+    return ops;
+}
+
+/* The same page with new content: change only the rows that changed, so the firmware keeps the
+ * reader on the row they are on and does not read the list again. Rows dropped are removed and
+ * rows added are inserted where they belong (the firmware's cursor stays on its prompt: older log
+ * lines dropped from the top leave the reader on the same line); a row replaced by another in the
+ * same place is relabelled. Many changes (a refreshed package list) replace the rows instead,
+ * which keeps the cursor's index. */
 static void update_list(PmWidgetUi *w) {
     PmUi *u = w->ui;
     size_t n = pm_ui_rows(u);
@@ -177,48 +219,47 @@ static void update_list(PmWidgetUi *w) {
     char **labels = render_labels(u, n);
     if (!labels)
         return;
-    size_t old = w->shown_n, head = 0, tail = 0;
-    while (head < old && head < n && !strcmp(w->shown[head], labels[head])) head++;
-    while (tail < old - head && tail < n - head && !strcmp(w->shown[old - 1 - tail], labels[n - 1 - tail])) tail++;
-    size_t was = old - head - tail, now = n - head - tail, both = was < now ? was : now;
-    size_t changes = (was > now ? was - now : now - was);
-    for (size_t i = 0; i < both; i++) changes += strcmp(w->shown[head + i], labels[head + i]) != 0;
-    char **shown = changes <= 64 ? realloc(w->shown, n * sizeof *shown) : NULL;
-    uint32_t *ids = shown ? realloc(w->ids, n * sizeof *ids) : NULL;
-    if (shown) w->shown = shown;
-    if (ids) w->ids = ids;
-    if (!shown || !ids) {
+    size_t old = w->shown_n, length = 0;
+    char *ops = edit_script(w->shown, old, labels, n, 64, &length);
+    char **shown = ops ? malloc(n * sizeof *shown) : NULL;
+    uint32_t *ids = shown ? malloc(n * sizeof *ids) : NULL;
+    if (!ids) {                /* too many changes, or no memory: replace the rows */
+        free(ops); free(shown);
         set_rows(w, labels, n, 0);
         return;
     }
+    /* Walk the script top down. Y is both the next new row and its display index, since every row
+     * above it is already in its new state. A run of deletes and inserts pairs up as relabels. */
     int failed = 0;
-    for (size_t i = 0; i < both; i++) {
-        size_t at = head + i;
-        if (strcmp(w->shown[at], labels[at]) && bread_app_label(w->app, PM_ROOT, at, labels[at]) < 0) failed = 1;
-        free(w->shown[at]); w->shown[at] = labels[at];
-    }
-    if (now > was) {           /* insert the new middle rows after the relabelled ones */
-        size_t extra = now - was, at = head + both;
-        memmove(w->shown + at + extra, w->shown + at, (old - at) * sizeof *w->shown);
-        memmove(w->ids + at + extra, w->ids + at, (old - at) * sizeof *w->ids);
-        for (size_t i = 0; i < extra; i++) {
-            w->shown[at + i] = labels[at + i]; w->ids[at + i] = w->next_id++;
-            if (bread_app_insert_row(w->app, PM_ROOT, at + i, w->ids[at + i], labels[at + i]) < 0) failed = 1;
+    size_t x = 0, y = 0;
+    for (size_t i = 0; i < length;) {
+        if (ops[i] == 'M') {
+            shown[y] = w->shown[x]; ids[y] = w->ids[x]; free(labels[y]);
+            x++; y++; i++;
+            continue;
         }
-    } else if (was > now) {    /* remove the old middle rows left over */
-        size_t extra = was - now, at = head + both;
-        for (size_t i = 0; i < extra; i++) {
-            free(w->shown[at + i]);
-            if (bread_app_remove_row(w->app, PM_ROOT, at) < 0) failed = 1;
+        size_t dels = 0, ins = 0;
+        for (; i < length && ops[i] != 'M'; i++) { if (ops[i] == 'D') dels++; else ins++; }
+        size_t pairs = dels < ins ? dels : ins;
+        for (size_t j = 0; j < pairs; j++, x++, y++) {
+            if (bread_app_label(w->app, PM_ROOT, y, labels[y]) < 0) failed = 1;
+            free(w->shown[x]); shown[y] = labels[y]; ids[y] = w->ids[x];
         }
-        memmove(w->shown + at, w->shown + at + extra, (old - at - extra) * sizeof *w->shown);
-        memmove(w->ids + at, w->ids + at + extra, (old - at - extra) * sizeof *w->ids);
+        for (size_t j = pairs; j < dels; j++, x++) {
+            if (bread_app_remove_row(w->app, PM_ROOT, y) < 0) failed = 1;
+            free(w->shown[x]);
+        }
+        for (size_t j = pairs; j < ins; j++, y++) {
+            shown[y] = labels[y]; ids[y] = w->next_id++;
+            if (bread_app_insert_row(w->app, PM_ROOT, y, ids[y], labels[y]) < 0) failed = 1;
+        }
     }
-    for (size_t i = 0; i < tail; i++) free(labels[n - tail + i]);   /* kept: the old copies stand */
-    free(labels);
-    w->shown_n = n;
-    if (failed)                /* the list no longer matches what was asked: set it whole */
-        set_rows(w, render_labels(u, n), n, 0);
+    free(ops); free(labels); free(w->shown); free(w->ids);
+    w->shown = shown; w->ids = ids; w->shown_n = n;
+    if (failed) {              /* the list no longer matches what was asked: set it whole */
+        char **again = render_labels(u, n);
+        if (again) set_rows(w, again, n, 0);
+    }
 }
 
 /* The display index of root row ID, or -1. */
@@ -399,6 +440,10 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
             return (PmWidgetAction){ PMW_BACK, 0 };
     }
     return none;
+}
+
+void pm_widget_close(PmWidgetUi *w) {
+    forget_shown(w);
 }
 
 int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui) {
