@@ -1,8 +1,9 @@
 #include "install_view.h"
+#include <stdio.h>
 #include <string.h>
 
 /* The progress row sits at index 0; log rows follow at indices 1..rows. */
-enum { PM_PROGRESS_ID = 1, PM_FIRST_LOG_ID = 1000 };
+enum { PM_PROGRESS_ID = 1, PM_RESULT_ID = 2, PM_FIRST_LOG_ID = 1000 };
 
 int pm_install_next_line(const char *log, size_t *offset, char *out, size_t cap) {
     const char *start = log + *offset;
@@ -25,6 +26,7 @@ int pm_install_open(PmInstall *v, BreadApp *app, uint32_t screen, const char *ti
     v->screen = screen;
     v->next_id = PM_FIRST_LOG_ID;
     v->last_percent = -1;
+    v->focused = PM_PROGRESS_ID;            /* a pushed list shows its first row */
     if (bread_app_push(app, screen, 0) < 0)   /* auto-back: Exit closes it (BREAD_EVENT_CLOSED) */
         return -1;
     if (bread_app_add_progress(app, screen, PM_PROGRESS_ID, title ? title : "",
@@ -100,10 +102,23 @@ void pm_install_done(PmInstall *v, int success) {
     /* Replace the animated progress row (index 0) with a static result row. The firmware's
      * LoadingPrompt keeps its dots moving and never shows 100% ("none done = 1%" convention), so
      * left in place it reads "99% installing..." even when finished; removing it stops the animation.
-     * The log rows that follow shift down then back up, so they keep their positions and the cursor. */
-    if (bread_app_remove_row(v->app, v->screen, 0) >= 0)
-        bread_app_insert_row(v->app, v->screen, 0, PM_PROGRESS_ID,
-                             success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED);
+     * The result goes in first, under the progress row, so removing a focused progress row lands
+     * the cursor on the result rather than on the oldest log line; the log rows keep their places. */
+    const char *result = success ? BREAD_TEXT_COMPLETED : BREAD_TEXT_FAILED;
+    if (bread_app_insert_row(v->app, v->screen, 1, PM_RESULT_ID, result) < 0)
+        return;
+    if (bread_app_remove_row(v->app, v->screen, 0) < 0)
+        return;
+    /* Removing the focused row only shows the row the cursor lands on; say the result either way. */
+    if (v->focused == PM_PROGRESS_ID || v->focused == PM_RESULT_ID) {
+        v->focused = PM_RESULT_ID;
+        bread_app_cursor(v->app, v->screen, 0);   /* shown and announced */
+    } else {                                      /* the reader stays on their log line */
+        char spoken[128];
+        if (bread_app_translate(v->app, result, 1, spoken, sizeof spoken) < 0)
+            snprintf(spoken, sizeof spoken, "%s", success ? "completed" : "failed");
+        bread_app_speak(v->app, spoken);
+    }
 }
 
 void pm_install_close(PmInstall *v) {
@@ -126,5 +141,7 @@ int pm_install_event(PmInstall *v, const BreadEvent *e) {
         v->open = 0;
         return 1;
     }
+    if (e->kind == BREAD_EVENT_FOCUSED)
+        v->focused = e->row;
     return 0;
 }

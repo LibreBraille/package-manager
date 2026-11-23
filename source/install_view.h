@@ -19,6 +19,7 @@ typedef struct {
     size_t shown;          /* bytes written to the log (all time) already turned into rows */
     size_t rows;           /* log rows currently shown (progress row excluded) */
     int last_percent;      /* -1 until the first update */
+    uint32_t focused;      /* id of the row the reader is on (the progress row at first) */
 } PmInstall;
 
 /* Push the screen and show the initial progress row (TITLE as its label, e.g.
@@ -30,7 +31,9 @@ int pm_install_open(PmInstall *v, BreadApp *app, uint32_t screen, const char *ti
  * tail). Appends each new complete line, advances the progress, and drops the
  * oldest lines past PM_INSTALL_MAX_LOG. A no-op unless the view is open. */
 void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log, size_t written);
-/* The transaction finished: set the progress row to its final state. */
+/* The transaction finished: replace the progress row with a static completed/failed row and
+ * announce it: by moving the cursor onto it when the reader was on the progress row, else by
+ * speaking it without moving them from the log line they are reading. */
 void pm_install_done(PmInstall *v, int success);
 /* Pop the screen (safe if already closed). */
 void pm_install_close(PmInstall *v);
