@@ -22,26 +22,28 @@ BREAD_MENU = '/opt/lib/bread-menuext/bread-menu'
 APPS = '/opt/etc/bread-menu/apps.d'
 
 
-def registry(activity, name, command, service):
-    """A bread-menu registration: bread-menu generates the launcher, policy and menu row."""
+def registry(activity, name, command, service, menu=True):
+    """A bread-menu registration: bread-menu generates the launcher, policy and menu row.
+
+    Without a menu entry (an app another app opens) it generates only the D-Bus policy."""
     lines = [f'id={activity}', f'app_id=org.bread.menutest.{activity}', f'name={name}', f'exec={command}',
-             f'menu={name}', f'service={service}']
+             *([f'menu={name}'] if menu else []), f'service={service}']
     return ''.join(line + '\n' for line in lines).encode()
 
 
-def sync_menu(label, service, action):
+def sync_menu(label, service, action, entry='menu entry'):
     """Run bread-menu for SERVICE; 3 means the read-only root defers it to boot."""
     return f'''status=0
 /bin/sh {BREAD_MENU} sync --require {service} || status=$?
 case "$status" in
     0) ;;
-    3) echo '{label}: the root filesystem is read-only; the menu entry is {action} at the next boot.' >&2 ;;
+    3) echo '{label}: the root filesystem is read-only; the {entry} is {action} at the next boot.' >&2 ;;
     *) echo "{label}: menu registration failed (bread-menu exit $status)." >&2; exit 1 ;;
 esac
 '''.encode()
 
 
-def remove_registry(label, service, filename):
+def remove_registry(label, service, filename, entry='menu entry'):
     """Prerm step: withdraw the registration and sync; restore it on failure."""
     return f'''conf={APPS}/{filename}
 if [ -e "$conf" ] || [ -L "$conf" ]; then mv -f "$conf" "$conf.removing"; fi
@@ -50,7 +52,7 @@ status=0
 case "$status" in
     0|3)
         rm -f "$conf.removing"
-        [ "$status" = 0 ] || echo '{label}: the root filesystem is read-only; the menu entry is removed at the next boot.' >&2 ;;
+        [ "$status" = 0 ] || echo '{label}: the root filesystem is read-only; the {entry} is removed at the next boot.' >&2 ;;
     *)
         if [ -e "$conf.removing" ] || [ -L "$conf.removing" ]; then mv -f "$conf.removing" "$conf"; fi
         echo "{label}: menu removal failed (bread-menu exit $status)." >&2
