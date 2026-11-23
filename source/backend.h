@@ -22,9 +22,9 @@ const PmCatalog *pm_backend_catalog(const PmBackend *);
 const PmPlan *pm_backend_plan(const PmBackend *);
 const char *pm_backend_message(const PmBackend *);
 const char *pm_backend_log(const PmBackend *);
-/* Bytes streamed into the live log since the transaction started. The live log keeps only
- * their last 64 KiB, so this tells a reader where the retained tail begins. */
-size_t pm_backend_log_written(const PmBackend *);
+/* The live log keeps only the last 64 KiB of a transaction's output: the number of output bytes
+ * (NULs dropped) before its first byte, which starts a line unless the tail holds no line break. */
+size_t pm_backend_log_base(const PmBackend *);
 int pm_backend_error(const PmBackend *); /* last completed operation failed */
 int pm_backend_reboot_pending(const PmBackend *);
 void pm_backend_cancel_plan(PmBackend *);

@@ -38,7 +38,7 @@ struct PmBackend {
     uint64_t fingerprint, catalog_fingerprint;
     int error, reboot, fd, progress_fd, stage_fd, stream_output, stream_dry, catalog_valid;
     int percent, completed_steps, total_steps;
-    size_t log_written; /* live log bytes appended since the transaction started; the log is their tail */
+    size_t log_base;    /* live output bytes since the transaction started that precede log[0] */
     pid_t worker;
 };
 static void appendn(Buffer *b,const char *s,size_t n) {
@@ -839,7 +839,7 @@ int pm_backend_start(PmBackend *b,PmAction action,const char *package) {
         int rc=serialize(b,f);if(fclose(f))rc=-1;_exit(rc?1:0);
     }
     close(channels[1]);close(channels[3]);b->progress_fd=channels[0];b->stage_fd=channels[2];
-    close(lock);b->worker=pid;b->error=0;b->percent=0;replace(&b->log,"");b->log_written=0;if(action==PM_APPLY)b->plan.ready=0;
+    close(lock);b->worker=pid;b->error=0;b->percent=0;replace(&b->log,"");b->log_base=0;if(action==PM_APPLY)b->plan.ready=0;
     replace(&b->message,"starting");return 0;
 }
 int pm_backend_poll(PmBackend *b) {
@@ -874,19 +874,26 @@ int pm_backend_progress(PmBackend *b) {
         if(n<0){if(errno==EINTR)continue;break;}
         if(n<2)continue;
         packet[n]=0;
-        if(packet[0]=='L') {appendn(&logs,packet+1,(size_t)n-1);changed=1;}
+        if(packet[0]=='L') {
+            /* The log is a C string: drop NULs, so what is kept is exactly what is counted. */
+            for(ssize_t j=1,from=1;j<=n;j++)if(j==n||!packet[j]){appendn(&logs,packet+from,(size_t)(j-from));from=j+1;}
+            changed=1;
+        }
     }
     if(logs.n) {
         Buffer combined={0};append(&combined,b->log);appendn(&combined,logs.s,logs.n);
         if(!combined.failed) {
-            const char *tail=empty(&combined);
+            const char *start=empty(&combined),*tail=start;
             if(combined.n>LIVE_LOG_LIMIT) {
                 tail+=combined.n-LIVE_LOG_LIMIT;
-                /* Start on a complete UTF-8 sequence when retaining a tail. */
-                while((*tail&0xc0)==0x80)tail++;
+                /* The retained tail starts at a line, or, with no line break in it, on a complete
+                 * UTF-8 sequence. */
+                const char *line=tail[-1]=='\n'?tail:strchr(tail,'\n');
+                if(line)tail=line==tail?tail:line+1;
+                else while((*tail&0xc0)==0x80)tail++;
             }
             replace(&b->log,tail);
-            b->log_written+=logs.n;
+            b->log_base+=(size_t)(tail-start);
         }
         free(combined.s);
     }
@@ -914,7 +921,7 @@ const PmCatalog *pm_backend_catalog(const PmBackend *b) {return b?&b->catalog:NU
 const PmPlan *pm_backend_plan(const PmBackend *b) {return b?&b->plan:NULL;}
 const char *pm_backend_message(const PmBackend *b) {return b&&b->message?b->message:"";}
 const char *pm_backend_log(const PmBackend *b) {return b&&b->log?b->log:"";}
-size_t pm_backend_log_written(const PmBackend *b) {return b?b->log_written:0;}
+size_t pm_backend_log_base(const PmBackend *b) {return b?b->log_base:0;}
 int pm_backend_error(const PmBackend *b) {return b?b->error:1;}
 int pm_backend_reboot_pending(const PmBackend *b) {return b?b->reboot:0;}
 void pm_backend_cancel_plan(PmBackend *b) {if(b&&!b->worker)b->plan.ready=0;}

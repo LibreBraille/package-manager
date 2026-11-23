@@ -48,23 +48,21 @@ static void drop_oldest(PmInstall *v) {
     }
 }
 
-void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log, size_t written) {
+void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log, size_t base) {
     if (!v->open || v->done)   /* once finished, pm_install_done set the final state; do not let a
                                 * late backend poll overwrite "completed" back to its last stage */
         return;
     if (log) {
-        /* Positions are counted in bytes ever written, not offsets into LOG: once the backend's
-         * tail is full, LOG stays the same length while new lines keep arriving at its end. */
+        /* Positions count output bytes from the transaction's start, not offsets into LOG: once
+         * the backend's tail is full, LOG stays the same length while new lines keep arriving. */
         size_t length = strlen(log);
-        size_t base = written > length ? written - length : 0;   /* where LOG[0] sits */
         size_t offset;
         if (v->shown > base + length) {      /* log reset under us: resync to its end */
             v->shown = base + length;
             offset = length;
-        } else if (v->shown < base) {        /* lines dropped from the tail before we read them: */
-            const char *newline = strchr(log, '\n');   /* resume at the first whole line */
-            offset = newline ? (size_t)(newline + 1 - log) : 0;
-        } else
+        } else if (v->shown < base)          /* lines dropped before we read them: the tail */
+            offset = 0;                      /* starts at a line, so resume there */
+        else
             offset = v->shown - base;
         char line[256];
         while (pm_install_next_line(log, &offset, line, sizeof line)) {

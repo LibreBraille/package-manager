@@ -160,7 +160,7 @@ static void poll_work(void) {
      * line by now. */
     if(pm_install_is_open(&install))
         pm_install_sync(&install,pm_backend_percent(backend),pm_backend_message(backend),pm_backend_log(backend),
-                        pm_backend_log_written(backend));
+                        pm_backend_log_base(backend));
     int changed=pm_backend_poll(backend);
     if(changed) {
         if(pm_install_is_open(&install) && backend_action==PM_APPLY)
