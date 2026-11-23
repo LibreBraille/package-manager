@@ -269,7 +269,10 @@ int main(int argc,char **argv) {
             }
             poll_work();observe_focus();
             if(result_pending&&!busy()&&ui.page!=PM_UI_CHECK){pm_ui_show_status(&ui);result_pending=0;}
-            if(!pm_install_is_open(&install))pm_widget_render(&widgets);  /* the install screen owns the display while open */
+            if(!pm_install_is_open(&install)&&pm_widget_render(&widgets)<0) {  /* the install screen owns the display while open */
+                key(PM_UI_BACK);                     /* an overlay failed: back to the page the root list shows */
+                (void)pm_widget_render(&widgets);
+            }
         }
     }
     while(busy()) {

@@ -192,7 +192,7 @@ static void wait_message(PmWidgetUi *w, char *out, size_t size) {
     snprintf(out, size, "%s", text ? text : "");
 }
 
-void pm_widget_render(PmWidgetUi *w) {
+int pm_widget_render(PmWidgetUi *w) {
     PmUi *u = w->ui;
     int kind = page_kind(u);
 
@@ -205,14 +205,14 @@ void pm_widget_render(PmWidgetUi *w) {
     if (kind == PK_LIST) {
         uint64_t id = list_identity(u);
         if (w->list_page == u->page && w->list_id == id)
-            return;                          /* rows unchanged: leave the firmware's cursor alone */
+            return 0;                        /* rows unchanged: leave the firmware's cursor alone */
         build_list(w);
         /* On a sub-page Exit goes up a level (the app handles BACK and stays open); on the MENU it
          * leaves the app to the device menu. */
         bread_app_can_back(w->app, PM_ROOT, u->page != PM_UI_MENU);
         w->list_page = u->page;
         w->list_id = id;
-        return;
+        return 0;
     }
 
     if (w->overlay != kind || w->overlay_page != u->page) {   /* bring the overlay up for this page */
@@ -225,7 +225,16 @@ void pm_widget_render(PmWidgetUi *w) {
             wait_message(w, w->wait_msg, sizeof w->wait_msg);
             ok = bread_app_wait(w->app, PM_WAIT_SCREEN, w->wait_msg, 0) == 0;
         }
-        if (ok) { w->overlay = kind; w->overlay_page = u->page; }
+        if (!ok) {
+            /* The root list still shows the page before this one, but the model has moved on, so its
+             * rows would dispatch this page's actions. Say so once and have the caller step back to
+             * the page those rows belong to, instead of retrying every tick. */
+            fprintf(stderr, "Package Manager: screen unavailable: %s\n", bread_app_error());
+            bread_app_toast(w->app, "screen unavailable", 6, 0);
+            return -1;
+        }
+        w->overlay = kind;
+        w->overlay_page = u->page;
     } else if (kind == PK_WAIT) {            /* already up: refresh its message if the stage moved */
         char now[128];
         wait_message(w, now, sizeof now);
@@ -234,6 +243,7 @@ void pm_widget_render(PmWidgetUi *w) {
             snprintf(w->wait_msg, sizeof w->wait_msg, "%s", now);
         }
     }
+    return 0;
 }
 
 PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
@@ -259,6 +269,10 @@ PmWidgetAction pm_widget_event(PmWidgetUi *w, const BreadEvent *e) {
     }
 
     if (e->screen == PM_ROOT) {
+        /* A row means what the root list showed: if the model has moved to another page since the
+         * list was built (an overlay that is not up yet or failed), its rows are not this page's. */
+        if (e->kind == BREAD_EVENT_ACTIVATED && w->list_page != u->page)
+            return none;
         if (e->kind == BREAD_EVENT_ACTIVATED) {
             /* An inline text field edits in place, so the firmware never reports it activated; only
              * action rows arrive here (id == row index). On a text-field page, read the fields'
@@ -279,6 +293,5 @@ int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui) {
     w->list_page = PMW_NO_PAGE;
     w->overlay = PK_LIST;
     w->overlay_page = PMW_NO_PAGE;
-    pm_widget_render(w);
-    return 0;
+    return pm_widget_render(w);
 }

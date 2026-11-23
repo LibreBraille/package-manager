@@ -34,8 +34,10 @@ typedef struct {
 int pm_widget_open(PmWidgetUi *w, BreadApp *app, PmUi *ui);
 /* Reconcile the widget tree with ui->page and its rows (after navigation or a backend update):
  * rebuild the root list when its content changed, and push/pop/update the document, ask dialog or
- * wait screen the page calls for. A no-op while a value dialog is open (it is modal). */
-void pm_widget_render(PmWidgetUi *w);
+ * wait screen the page calls for. Returns 0, or -1 when the page's overlay could not be shown (an
+ * error is shown): the caller then steps back with pm_ui_key(PM_UI_BACK) and renders again, so the
+ * page matches the root list still showing. */
+int pm_widget_render(PmWidgetUi *w);
 /* Interpret one drained SDK event. An ask dialog's answer maps to its confirm or cancel row. A row
  * activation returns {PMW_ACTIVATE,row}; when that row is an action on a text-field page, the inline
  * fields' current values are first read back into the model buffers so the action sees them. Exit /
