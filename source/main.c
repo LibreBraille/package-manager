@@ -19,6 +19,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "compat.h"
+#ifndef PM_VERSION
+#error "PM_VERSION comes from package_app.py's VERSION (build-development-tools.sh passes it)"
+#endif
 
 #define PM_INSTALL_SCREEN 900           /* the pushed widget screen for an APPLY's progress + log */
 static PmUi ui;
@@ -212,7 +215,7 @@ static void close_native(void) {
 int main(int argc,char **argv) {
     int daemon=0,width=20;
     for(int i=1;i<argc;i++) {
-        if(!strcmp(argv[i],"--version")){puts("Package Manager 0.2-13");return 0;}
+        if(!strcmp(argv[i],"--version")){puts("Package Manager " PM_VERSION);return 0;}
         else if(!strcmp(argv[i],"--probe")) {
             int cells=bread_app_cells();
             int good=cells>0&&bread_app_abi_version()==BREAD_APP_ABI_VERSION&&bread_app_probe();

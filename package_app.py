@@ -142,5 +142,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=BASE / 'bin/package-manager')
     parser.add_argument('--output', type=Path, default=BASE / f'dist/package-manager_{VERSION}_armv7-3.2.ipk')
+    parser.add_argument('--print-version', action='store_true',
+                        help='print the package version (compiled into package-manager --version) and exit')
     args = parser.parse_args()
-    print(build_ipk(args.binary, args.output))
+    if args.print_version:
+        print(VERSION)
+    else:
+        print(build_ipk(args.binary, args.output))
