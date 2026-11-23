@@ -16,7 +16,7 @@ typedef struct {
     uint32_t screen;
     int open, done;
     uint32_t next_id;      /* id for the next appended log row */
-    size_t shown;          /* bytes of the log already turned into rows */
+    size_t shown;          /* bytes written to the log (all time) already turned into rows */
     size_t rows;           /* log rows currently shown (progress row excluded) */
     int last_percent;      /* -1 until the first update */
 } PmInstall;
@@ -25,10 +25,11 @@ typedef struct {
  * "installing"). Returns 0, or -1 with bread_app_error() set. */
 int pm_install_open(PmInstall *v, BreadApp *app, uint32_t screen, const char *title);
 /* Feed a fresh backend snapshot: PERCENT (0-100) done, the current stage
- * MESSAGE (shown as the progress step), and the full accumulated LOG. Appends
- * each new complete line, advances the progress, and drops the oldest lines
- * past PM_INSTALL_MAX_LOG. A no-op unless the view is open. */
-void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log);
+ * MESSAGE (shown as the progress step), and the retained LOG, which is the last
+ * strlen(LOG) of the WRITTEN bytes streamed so far (the backend keeps a bounded
+ * tail). Appends each new complete line, advances the progress, and drops the
+ * oldest lines past PM_INSTALL_MAX_LOG. A no-op unless the view is open. */
+void pm_install_sync(PmInstall *v, int percent, const char *message, const char *log, size_t written);
 /* The transaction finished: set the progress row to its final state. */
 void pm_install_done(PmInstall *v, int success);
 /* Pop the screen (safe if already closed). */
