@@ -6,7 +6,7 @@ import io
 import tarfile
 
 BASE = Path(__file__).resolve().parent
-VERSION = '0.3-2'
+VERSION = '0.3-3'
 EXEC = '/opt/bin/bread-app-run /opt/lib/package-manager/package-manager --daemon'
 INIT = b'''#!/bin/sh
 # Entware boot hook. Offline package roots never execute this hook.
@@ -22,11 +22,12 @@ BREAD_MENU = '/opt/lib/bread-menuext/bread-menu'
 APPS = '/opt/etc/bread-menu/apps.d'
 
 
-def registry(activity, name, command, service, menu=True):
+def registry(activity, app_id, name, command, service, menu=True):
     """A bread-menu registration: bread-menu generates the launcher, policy and menu row.
 
-    Without a menu entry (an app another app opens) it generates only the D-Bus policy."""
-    lines = [f'id={activity}', f'app_id=org.bread.menutest.{activity}', f'name={name}', f'exec={command}',
+    Without a menu entry (an app another app opens) it generates only the D-Bus policy.
+    The program compiles in its activity number, so the registration names it."""
+    lines = [f'id={activity}', f'app_id={app_id}', f'name={name}', f'exec={command}',
              *([f'menu={name}'] if menu else []), f'service={service}']
     return ''.join(line + '\n' for line in lines).encode()
 
@@ -61,7 +62,7 @@ esac
 '''.encode()
 
 
-CONF = registry(1001, 'package manager', EXEC, 'package_manager')
+CONF = registry(1001, 'org.librebraille.PackageManager', 'package manager', EXEC, 'package_manager')
 GUARD = b'''#!/bin/sh
 set -eu
 [ -z "${IPKG_INSTROOT:-${OPKG_INSTROOT:-}}" ] || exit 0
@@ -124,7 +125,7 @@ Section: admin
 Reboot-Required: yes
 Priority: optional
 Maintainer: Braille unlocker contributors
-Depends: bread-feeds, bread-app-runtime (>= 0.3-1), bread-menuext (>= 0.2-1)
+Depends: bread-feeds, bread-app-runtime (>= 0.3-1), bread-menuext (>= 0.3-1)
 Description: Native braille package browser for commercial Braille Reader 2.6 and NLS eReader 3.0.1/3.1.0.
 Installed-Size: {sum(len(data) for data, _ in files.values())}
 '''.encode()
