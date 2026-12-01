@@ -259,6 +259,7 @@ static void update_list(PmWidgetUi *w) {
     if (failed) {              /* the list no longer matches what was asked: set it whole */
         char **again = render_labels(u, n);
         if (again) set_rows(w, again, n, 0);
+        else forget_shown(w);  /* no memory: claim nothing, so the next update rebuilds it */
     }
 }
 
